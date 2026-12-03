@@ -444,10 +444,33 @@ function localIso(d) {
 
 // ---------- Navegación ----------
 
+// En Android el enlace de siempre (https://waze.com/ul…) se queda en el navegador aunque Waze esté
+// instalado: abre la página de Waze y hay que tocar «abrir la app». Pasa en la APK y en Chrome, porque
+// Android solo salta a la app si la web está verificada para ella, y la de Waze no siempre lo está.
+// Con intent:// el enlace va derecho a la app. Quien no la tenga instalada no se queda a medias: Chrome
+// abre entonces la web (browser_fallback_url), igual que hasta ahora.
+// En iPhone y en el ordenador no hace falta y se deja el enlace normal.
+const ANDROID_NAV_APPS = [
+  [/^https:\/\/waze\.com\//, 'com.waze'],
+  [/^https:\/\/www\.google\.com\/maps\//, 'com.google.android.apps.maps'],
+];
+
+const isAndroidUA = () => { try { return /Android/i.test(navigator.userAgent || ''); } catch { return false; } };
+
+/** El mismo enlace, pero dirigido a la app de navegación cuando el móvil es Android. */
+export function appLink(url) {
+  if (!isAndroidUA()) return url;
+  const pkg = ANDROID_NAV_APPS.find(([host]) => host.test(url))?.[1];
+  if (!pkg) return url;
+  // La web de recambio va codificada: lleva & y =, que aquí separarían los campos del intent.
+  const fallback = encodeURIComponent(url);
+  return `intent://${url.replace(/^https:\/\//, '')}#Intent;scheme=https;package=${pkg};S.browser_fallback_url=${fallback};end`;
+}
+
 export function navUrl(app, p) {
   p = { lat: Number(p.lat), lon: Number(p.lon) };
-  if (app === 'gmaps') return `https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving&dir_action=navigate`;
-  return `https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`;
+  if (app === 'gmaps') return appLink(`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving&dir_action=navigate`);
+  return appLink(`https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`);
 }
 
 export async function currentPosition(timeout = 8000) {

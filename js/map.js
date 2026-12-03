@@ -179,7 +179,7 @@ function onStop(s, marker) {
   marker.bindPopup(`<b>${esc(s.name)}</b><br><span class="muted">${esc(s.label || '')}</span><br>
     ${s.entry != null ? `<b>Se entra por aquí</b>${s.entry ? `: ${esc(s.entry)}` : ''}<br>` : ''}
     ${leg ? `Llegada ${fmt(leg.arrive)} · ` : ''}Horario ${esc(win)}${parkOf(s.id) ? '<br>A pie desde el aparcamiento' : ''}
-    ${s.done ? '' : `<div class="pop-actions"><a href="${esc(s.nav)}" target="_blank" rel="noopener">Abrir en ${st.data.nav === 'gmaps' ? 'Maps' : 'Waze'}</a></div>`}`).openPopup();
+    ${s.done ? '' : `<div class="pop-actions"><a href="${esc(s.nav)}"${String(s.nav).startsWith('intent:') ? '' : ' target="_blank" rel="noopener"'}>Abrir en ${st.data.nav === 'gmaps' ? 'Maps' : 'Waze'}</a></div>`}`).openPopup();
 }
 
 function panel(html) { const p = document.getElementById('map-panel'); if (p) p.innerHTML = html; }

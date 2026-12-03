@@ -1,5 +1,5 @@
 import { parseList, fmt, toMin, clientKey } from './parse.js';
-import { geocode, navUrl, currentPosition, coordsFromText, orsMatrix, trafficLegs, haversineKm, onRouteUsage, netWarning } from './geo.js';
+import { geocode, navUrl, appLink, currentPosition, coordsFromText, orsMatrix, trafficLegs, haversineKm, onRouteUsage, netWarning } from './geo.js';
 import { TOMTOM_KEY, ORS_KEY } from './config.js';
 import { isNative, plugin, tap, shareFileNative, setupNativeShell } from './native.js';
 import { computePlan } from './planner.js';
@@ -14,7 +14,7 @@ import { parsePortal, readPortalHash, bridgeUrl, portalReaderBody } from './port
 import * as store from './store.js';
 import { watchTextSize, watchBars } from './textsize.js';
 
-export const VERSION = '1.20.2';
+export const VERSION = '1.20.3';
 
 // ---------- Utilidades ----------
 
@@ -191,9 +191,14 @@ function parkingFor(r) {
   return (r.parking || []).map((p) => ({ ...p, ids: p.ids.filter((id) => here.has(id)) })).filter((p) => p.ids.length >= 2);
 }
 const parkingOf = (r, id) => parkingFor(r).find((p) => p.ids.includes(id)) || null;
-const walkUrl = (x) => { const p = goTo(x); return `https://www.google.com/maps/dir/?api=1&destination=${Number(p.lat)},${Number(p.lon)}&travelmode=walking`; };
+const walkUrl = (x) => { const p = goTo(x); return appLink(`https://www.google.com/maps/dir/?api=1&destination=${Number(p.lat)},${Number(p.lon)}&travelmode=walking`); };
 // Navegar a una parada (a su punto de entrada si lo tiene) o a su aparcamiento.
 const driveUrl = (app, x, park) => navUrl(app, park || goTo(x));
+// Un botón que abre Waze o Maps. En Android el enlace es intent:// (va derecho a la app) y entonces no se
+// abre en otra pestaña: una pestaña nueva no puede saltar a la app y el botón no haría nada. Los enlaces
+// https de siempre (iPhone, ordenador) siguen abriéndose aparte, como hasta ahora.
+const navAnchor = (href, cls, inner, style = '') =>
+  `<a class="${cls}"${style ? ` style="${style}"` : ''} href="${esc(href)}"${href.startsWith('intent:') ? '' : ' target="_blank" rel="noopener"'}>${inner}</a>`;
 
 // Quita todos los aparcamientos de la ruta (las entregas vuelven a ir en furgoneta) y recalcula.
 async function clearParking() {
@@ -545,7 +550,7 @@ function renderPlanning(r) {
       html += `<button class="btn line big block" data-action="recalc">${I.spark}Recalcular</button>`;
       // Para mirarla antes: la primera parada en el navegador (o su aparcamiento, si tiene).
       const first = stops.find((x) => !x.done && located(x));
-      if (first) html += `<a class="btn line block" style="margin-top:10px" href="${esc(driveUrl(s.nav, first, parkingOf(r, first.id)))}" target="_blank" rel="noopener">${I.nav}${s.nav === 'gmaps' ? 'Maps' : 'Waze'} a la primera: ${esc(first.name)}</a>`;
+      if (first) html += navAnchor(driveUrl(s.nav, first, parkingOf(r, first.id)), 'btn line block', `${I.nav}${s.nav === 'gmaps' ? 'Maps' : 'Waze'} a la primera: ${esc(first.name)}`, 'margin-top:10px');
     }
     html += '</div>';
   }
@@ -682,9 +687,9 @@ function renderActionBar() {
   const last = r.stops.filter((x) => !x.done).length === 1;
   const leg = (r.plan?.legs || []).find((l) => l.id === cur.id);
   const park = parkingOf(r, cur.id);
-  const go = park && leg?.foot
-    ? `<a class="btn gold big" href="${esc(walkUrl(cur))}" target="_blank" rel="noopener">${I.nav}A pie</a>`
-    : `<a class="btn gold big" href="${esc(driveUrl(s.nav, cur, park))}" target="_blank" rel="noopener">${I.nav}${s.nav === 'gmaps' ? 'Maps' : 'Waze'}</a>`;
+  const foot = !!(park && leg?.foot);
+  const go = navAnchor(foot ? walkUrl(cur) : driveUrl(s.nav, cur, park), 'btn gold big',
+    `${I.nav}${foot ? 'A pie' : (s.nav === 'gmaps' ? 'Maps' : 'Waze')}`);
   if (ui.busy) return `${go}<button class="btn forest big" disabled><span class="spin"></span>${esc(ui.busy)}</button>`;
   // Mientras no esté aparcada, el botón grande es «He aparcado»: con esa hora se separa lo que cuesta
   // llegar y aparcar de lo que cuesta la entrega, y así la app aprende las dos cosas por separado.
@@ -713,7 +718,7 @@ function renderDone(r) {
   return `${dayBar()}<div class="card finish">
       <div class="serif">Ruta terminada</div>
       <div class="muted" style="margin:6px 0 18px">${plural(delivered, 'parada', 'paradas')}${done.length > delivered ? ` · ${done.length - delivered} sin entregar` : ''} · de ${first ? fmt(minOfDay(r.startedAt || first.doneAt)) : '--'} a ${last ? fmt(minOfDay(last.doneAt)) : '--'}</div>
-      <a class="btn gold big block" href="${esc(navUrl(s.nav, s.depot))}" target="_blank" rel="noopener">${I.nav}Volver al almacén</a>
+      ${navAnchor(navUrl(s.nav, s.depot), 'btn gold big block', `${I.nav}Volver al almacén`)}
       <div style="height:10px"></div>
       <button class="btn ghost block" data-action="goto-tomorrow">Preparar la ruta de mañana</button>
     </div>
