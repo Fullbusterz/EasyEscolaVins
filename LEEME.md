@@ -34,7 +34,7 @@ En su ficha se marca también cómo es **con el horario**: *Estricto* (sin marge
 
 ## Servicios de mapas
 
-- **Rutas y tráfico: TomTom y openrouteservice.** openrouteservice calcula los tiempos de carretera entre paradas. TomTom añade el tráfico a la ruta elegida. Para ir a una parada se sigue abriendo **Waze o Google Maps**, el que se elija en Ajustes.
+- **Rutas y tráfico: TomTom y openrouteservice.** openrouteservice calcula los tiempos de carretera entre paradas. TomTom añade el tráfico a la ruta elegida. Para ir a una parada se sigue abriendo **Waze o Google Maps**, el que se elija en Ajustes. En Android el botón abre la app directamente (antes se quedaba en la web de Waze y había que tocar «abrir la app» en cada parada); si el móvil no la tiene instalada, abre la web como hasta ahora.
 - **Direcciones:** geocodificador oficial del ICGC y, si no encuentra la dirección, CartoCiudad (IGN). Los dos son CC BY 4.0, así que se pueden guardar y compartir entre repartidores. Antes de buscar, la app traduce "Calle Mayor, Esplugas" a "Carrer Major, Esplugues". Si el resultado cae en otra población o en otra calle, la parada queda "Sin ubicar" hasta que la confirmes.
 - **Locales por su nombre:** OpenStreetMap (Nominatim), como mucho una petición por segundo.
 - **Mapa:** cartografía del ICGC (CC BY 4.0, con datos de OpenStreetMap fuera de Cataluña), dibujada con Leaflet (incluido en `vendor/`).
