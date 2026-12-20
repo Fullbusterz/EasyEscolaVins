@@ -1,4 +1,4 @@
-# Ruta Escolà
+# RutaEscolà
 
 App para el móvil que ordena la ruta de reparto con tiempos de openrouteservice y tráfico de TomTom y los horarios de entrega de cada cliente. En iPhone es una app de verdad (TestFlight, ver [native/LEEME.md](native/LEEME.md)); en Android y en el ordenador, una web que se instala como una app.
 

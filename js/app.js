@@ -14,7 +14,7 @@ import { parsePortal, readPortalHash, bridgeUrl, portalReaderBody } from './port
 import * as store from './store.js';
 import { watchTextSize, watchBars } from './textsize.js';
 
-export const VERSION = '1.20.3';
+export const VERSION = '1.20.4';
 
 // ---------- Utilidades ----------
 
@@ -1039,7 +1039,7 @@ function renderSettings() {
     </div>
   </details>
 
-  <div class="tiny faint" style="text-align:center;margin:22px 0 4px;line-height:1.6">Ruta Escolà · v${VERSION}${isNative ? ' · app de iPhone' : ''}<br>
+  <div class="tiny faint" style="text-align:center;margin:22px 0 4px;line-height:1.6">RutaEscolà · v${VERSION}${isNative ? ' · app de iPhone' : ''}<br>
     Clientes y rutas se guardan en este móvil. Para buscar direcciones y calcular tiempos se consultan
     servicios de mapas; tu posición solo se usa para calcular la siguiente parada.<br>
     Rutas: © openrouteservice by HeiGIT · Tráfico: © TomTom<br>
@@ -2057,17 +2057,17 @@ async function shareFile(json, name, title) {
 }
 
 function exportClients() {
-  shareFile(store.exportClients(), `clientes-ruta-${todayIso()}.json`, 'Clientes · Ruta Escolà');
+  shareFile(store.exportClients(), `clientes-ruta-${todayIso()}.json`, 'Clientes · RutaEscolà');
 }
 
 async function exportConfig() {
   // Sin claves, pero con las direcciones y teléfonos de los clientes: por privado y solo a compañeros.
   const ok = await ask('El archivo lleva el almacén y tus clientes (direcciones y teléfonos), sin tus claves. Pásalo solo por privado a compañeros de Escolà.', { ok: 'Pasar' });
-  if (ok) shareFile(store.exportConfig(), `configuracion-ruta-${todayIso()}.json`, 'Configuración · Ruta Escolà');
+  if (ok) shareFile(store.exportConfig(), `configuracion-ruta-${todayIso()}.json`, 'Configuración · RutaEscolà');
 }
 
 async function backup() {
-  const ok = await shareFile(store.exportBackup(), `copia-ruta-escola-${todayIso()}.json`, 'Copia de seguridad · Ruta Escolà');
+  const ok = await shareFile(store.exportBackup(), `copia-ruta-escola-${todayIso()}.json`, 'Copia de seguridad · RutaEscolà');
   if (ok) { store.markBackup(); toast('Copia guardada ✓'); render(); }
 }
 
