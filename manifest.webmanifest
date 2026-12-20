@@ -1,7 +1,7 @@
 {
   "id": "ruta-escola",
-  "name": "Ruta Escolà",
-  "short_name": "Ruta",
+  "name": "RutaEscolà",
+  "short_name": "RutaEscolà",
   "description": "Ruta de reparto optimizada con tráfico y horarios de entrega.",
   "lang": "es",
   "start_url": "./",
