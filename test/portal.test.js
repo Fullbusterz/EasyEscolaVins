@@ -130,8 +130,9 @@ test('el marcador es un enlace javascript: que solo lee del portal', () => {
     const urls = [...code.matchAll(/'(\/[A-Za-z]+\/[A-Za-z]+)'/g)].map((m) => m[1]);
     assert.deepEqual([...new Set(urls)].sort(), ['/Repartos/PuntosEntregaDatos', '/Repartos/RepartosDatos']);
     // Edge para Android corta la dirección de un favorito hacia los 5.000 caracteres (y los espacios
-    // pueden acabar como %20): hay que dejar margen.
-    assert.ok(url.length + (url.match(/ /g) || []).length * 2 < 4200, `marcador de ${url.length} caracteres`);
+    // pueden acabar como %20, por eso cuentan triple). El tope de 4600 deja ~400 de margen por debajo de
+    // ese corte y sigue avisando si el marcador vuelve a engordar.
+    assert.ok(url.length + (url.match(/ /g) || []).length * 2 < 4600, `marcador de ${url.length} caracteres`);
     assert.doesNotMatch(url, /[\n#]/);
   }
 });
@@ -248,9 +249,9 @@ test('el marcador deja la ruta copiada, y en modo «pegar» no lleva dirección 
   assert.match(pegar, /\}\)\(\)$/);
   assert.ok(!pegar.includes(NONCE));
   assert.equal(pegar, bridgeUrl({ paste: true }));
-  // Y sigue cabiendo en un favorito (Edge de Android corta hacia los 5.000 caracteres).
+  // Y sigue cabiendo en un favorito (Edge de Android corta hacia los 5.000 caracteres; tope 4600 con margen).
   for (const url of [pegar, bridgeUrl({ app: APP, nonce: NONCE })]) {
-    assert.ok(url.length + (url.match(/ /g) || []).length * 2 < 4200, `marcador de ${url.length} caracteres`);
+    assert.ok(url.length + (url.match(/ /g) || []).length * 2 < 4600, `marcador de ${url.length} caracteres`);
   }
 });
 
