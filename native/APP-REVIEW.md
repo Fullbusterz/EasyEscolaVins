@@ -61,8 +61,60 @@ Waze/Maps (que se vea abrir) y "Siguiente". 5) Pestañas Clientes y Ajustes.
 
 ## Nota sobre la versión (interna, no pegar en Apple)
 
-La versión del código (service worker y JS) es la que marca `VERSION` en
-`sw.js` y `js/app.js`. **Antes de enviar, alinea la versión visible de la ficha
-de App Store Connect (el número "1.0" / CFBundleShortVersionString) con el
-estado real de la app.** El "1.0" del rechazo es solo la etiqueta de la ficha,
-no la versión del código.
+Hay **tres numeraciones distintas** y no tienen por qué coincidir:
+
+- **App Store Connect (ficha / binario iOS):** la build rechazada es
+  **1.20.4 (8)** (`CFBundleShortVersionString` 1.20.4, `CFBundleVersion` 8).
+  Estos valores los pone el CI al compilar, no el repo: el `project.pbxproj`
+  commiteado aún dice `MARKETING_VERSION = 1.0` y build `1`.
+- **Caché del PWA:** `VERSION` en `sw.js` y `js/app.js` está en **1.20.2**. Es
+  la versión de la caché web (service worker), independiente del número de iOS.
+
+Para resolver **este** rechazo (Guideline 2.1, "Information Needed") **no hace
+falta una build nueva**: se responde en el Resolution Center con la info y el
+vídeo, se rellena el campo Notes, y Apple vuelve a revisar la misma build 8.
+Solo sube un binario nuevo si cambias código nativo; en ese caso, incrementa el
+build de iOS (9).
+
+---
+
+## Mensaje de respuesta a App Review (pegar en "Responder al equipo de revisión")
+
+En inglés, que es como se comunica App Review. Antes de enviarlo, adjunta la
+grabación de pantalla (guion arriba).
+
+> Hello, and thank you for the review.
+>
+> **Purpose and audience.** Ruta Escolà is a general-purpose delivery route
+> planner and optimizer. The user enters a list of stops (address, phone,
+> delivery time window, notes); the app geocodes them, computes travel times
+> with live traffic, and orders the stops to arrive within each stop's time
+> window while driving as little as possible. During the route it recalculates
+> from the driver's current location and opens Waze or Google Maps for
+> turn-by-turn navigation. Target audience: delivery drivers and small
+> distributors who plan multi-stop routes.
+>
+> **No account is needed — there are no accounts.** The app has no
+> registration, no login and no account deletion, because it creates no
+> accounts. To review the full flow without any credentials:
+> 1. Open the app and go to the "Ruta" (Route) tab.
+> 2. Tap "Probar una ruta de ejemplo" (Try a sample route): 6 sample stops are
+>    loaded. (You can also add stops manually or paste a list.)
+> 3. Tap "Optimizar ruta" (Optimize route).
+> 4. Tap "Empezar ruta" (Start route); "Waze"/"Maps" opens navigation and
+>    "Siguiente" (Next) advances and recalculates.
+> 5. The "Clientes" (Customers) and "Ajustes" (Settings) tabs show customers
+>    and options.
+>
+> **Guideline 3.2.** The app is not restricted to a single company's employees.
+> Anyone who plans multi-stop delivery routes can use it by entering stops
+> manually or by optimizing the sample route. The "Traer mi ruta" (Import my
+> route) button is an optional integration that imports a route from a delivery
+> company's private portal; it requires an employee account of that company and
+> is not needed to use or review the app. The core features — entering,
+> optimizing and navigating routes — work for any user without it.
+>
+> Complete answers to points 1–7 are in the App Review Information → Notes
+> field, and a screen recording of the sample-route flow is attached.
+>
+> Thank you.
