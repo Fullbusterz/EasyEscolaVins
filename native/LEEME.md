@@ -15,8 +15,8 @@ La web sigue funcionando igual para quien no instale la app (Android, ordenador,
 Hace falta una cuenta de **Apple Developer** (99 € al año). No hace falta Mac: la app la compila un Mac de GitHub.
 
 1. **Cuenta de Apple Developer.** Date de alta en <https://developer.apple.com/programs/>. Mejor como empresa (pide el número D-U-N-S, que es gratis pero tarda unos días). Como particular es inmediato.
-2. **El identificador de la app.** En <https://developer.apple.com/account/resources/identifiers/list>, pulsa **+** → *App IDs* → *App*. Descripción «Ruta Escolà», *Bundle ID* explícito **`com.flixescola.ruta`**. Continuar y Registrar.
-3. **La app en App Store Connect.** En <https://appstoreconnect.apple.com/apps>, pulsa **+** → *Nueva app*. Plataforma iOS, nombre «Ruta Escolà», idioma Español, el *Bundle ID* del paso 2 y SKU `ruta-escola`.
+2. **El identificador de la app.** En <https://developer.apple.com/account/resources/identifiers/list>, pulsa **+** → *App IDs* → *App*. Descripción «RutaEscolà», *Bundle ID* explícito **`com.flixescola.ruta`**. Continuar y Registrar.
+3. **La app en App Store Connect.** En <https://appstoreconnect.apple.com/apps>, pulsa **+** → *Nueva app*. Plataforma iOS, nombre «RutaEscolà», idioma Español, el *Bundle ID* del paso 2 y SKU `ruta-escola`.
 4. **Una clave para que GitHub suba la app.** En App Store Connect → *Usuarios y acceso* → *Integraciones* → *App Store Connect API* → **+**. Nombre «GitHub», acceso **Administrador**, porque hace falta para firmar la app desde GitHub. Descarga el archivo `.p8`, que solo se puede descargar una vez, y apunta el **ID de la clave** y el **ID del emisor** (*Issuer ID*), que sale arriba.
 5. **El Team ID.** En <https://developer.apple.com/account> → *Membership details* → *Team ID* (10 letras y números).
 6. **Los cuatro secretos de Apple en GitHub.** En el repositorio → *Settings* → *Secrets and variables* → *Actions* → *New repository secret*:

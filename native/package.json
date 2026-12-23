@@ -2,7 +2,7 @@
   "name": "ruta-escola-ios",
   "private": true,
   "type": "module",
-  "description": "App de iPhone de Ruta Escolà: la misma web, dentro de una app de verdad (Capacitor).",
+  "description": "App de iPhone de RutaEscolà: la misma web, dentro de una app de verdad (Capacitor).",
   "scripts": {
     "build": "node scripts/build-www.mjs",
     "sync": "npm run build && npx cap sync ios",

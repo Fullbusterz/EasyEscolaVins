@@ -1,0 +1,54 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { navUrl, appLink } from '../js/geo.js';
+
+// En Android el enlace tiene que ir derecho a la app: con el https de Waze, Chrome (y la APK) abren la
+// página de Waze y el repartidor tiene que tocar «abrir la app» en cada parada.
+function withUserAgent(ua, fn) {
+  const had = Object.prototype.hasOwnProperty.call(globalThis, 'navigator');
+  const before = had ? Object.getOwnPropertyDescriptor(globalThis, 'navigator') : null;
+  Object.defineProperty(globalThis, 'navigator', { value: { userAgent: ua }, configurable: true, writable: true });
+  try { fn(); } finally {
+    if (before) Object.defineProperty(globalThis, 'navigator', before);
+    else delete globalThis.navigator;
+  }
+}
+
+const P = { lat: 41.372, lon: 2.077 };
+
+test('en Android, Waze se abre en su app (intent://) y no en la web', () => {
+  withUserAgent('Mozilla/5.0 (Linux; Android 14; Pixel 7) Chrome/131 Mobile', () => {
+    const url = navUrl('waze', P);
+    assert.match(url, /^intent:\/\/waze\.com\/ul\?ll=41\.372,2\.077&navigate=yes#Intent;/);
+    assert.match(url, /;scheme=https;/);
+    assert.match(url, /;package=com\.waze;/);
+    // Quien no tenga Waze instalado no se queda a medias: Chrome abre entonces la web de siempre.
+    const fallback = decodeURIComponent(/S\.browser_fallback_url=([^;]+);/.exec(url)[1]);
+    assert.equal(fallback, 'https://waze.com/ul?ll=41.372,2.077&navigate=yes');
+  });
+});
+
+test('en Android, Google Maps también va a su app', () => {
+  withUserAgent('Mozilla/5.0 (Linux; Android 14) Chrome/131 Mobile', () => {
+    const url = navUrl('gmaps', P);
+    assert.match(url, /^intent:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=41\.372,2\.077/);
+    assert.match(url, /;package=com\.google\.android\.apps\.maps;/);
+    // El de a pie, igual (el botón «A pie» desde el aparcamiento).
+    assert.match(appLink('https://www.google.com/maps/dir/?api=1&destination=41.372,2.077&travelmode=walking'), /^intent:\/\//);
+  });
+});
+
+test('en iPhone y en el ordenador, el enlace de siempre', () => {
+  for (const ua of ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_0) Safari', 'Mozilla/5.0 (Macintosh) Chrome/131']) {
+    withUserAgent(ua, () => {
+      assert.equal(navUrl('waze', P), 'https://waze.com/ul?ll=41.372,2.077&navigate=yes');
+      assert.match(navUrl('gmaps', P), /^https:\/\/www\.google\.com\/maps\//);
+    });
+  }
+});
+
+test('un enlace que no es de navegación no se toca', () => {
+  withUserAgent('Mozilla/5.0 (Linux; Android 14) Chrome/131 Mobile', () => {
+    assert.equal(appLink('https://eines.icgc.cat/geocodificador/autocompletar?text=x'), 'https://eines.icgc.cat/geocodificador/autocompletar?text=x');
+  });
+});
