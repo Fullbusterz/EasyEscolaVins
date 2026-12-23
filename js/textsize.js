@@ -9,7 +9,8 @@
 // El repartidor no tiene que tocar nada en la app: vale lo que tenga puesto en el iPhone.
 //
 // Con la letra grande no caben tres columnas en un móvil: según cuántas letras caben a lo ancho se pone
-// <html class="big"> o "huge", y el CSS pasa a poner las cosas una debajo de otra.
+// <html class="big"> o "huge", y el CSS pasa a poner las cosas una debajo de otra. Y cuando sobra ancho
+// (tumbado, iPad, ordenador), "rail", "two" y "wide": pestañas a un lado y dos columnas.
 
 const BASE = 16; // tamaño normal en Android y en el ordenador
 const MAX = 34; // por encima, en un móvil no cabe ni un botón por pantalla
@@ -17,6 +18,12 @@ const MAX = 34; // por encima, en un móvil no cabe ni un botón por pantalla
 // normal tiene 23 rem; con letra grande del sistema, unos 17).
 const BIG_BELOW = 21;
 const HUGE_BELOW = 16;
+// Al revés, cuando sobra sitio: con cuántos «rem» de ancho caben dos columnas con el móvil tumbado, y desde
+// cuántos es una pantalla ancha (iPad tumbado, ordenador). SHORT: el alto, en px, de un móvil tumbado.
+const TWO_FROM = 44;
+const WIDE_FROM = 56;
+const SHORT = 480;
+const SHORT_MIN_WIDTH = 560;
 
 let probe = null;
 const iosDynamicType = () => {
@@ -46,6 +53,13 @@ export function applyTextSize(scale = 1) {
   const rems = (window.innerWidth || 390) / px;
   root.classList.toggle('big', rems < BIG_BELOW && rems >= HUGE_BELOW);
   root.classList.toggle('huge', rems < HUGE_BELOW);
+  // El ancho mínimo evita confundir con un móvil tumbado uno de pie con el teclado abierto.
+  const short = window.innerHeight < SHORT && window.innerWidth >= SHORT_MIN_WIDTH;
+  const wide = rems >= WIDE_FROM;
+  const rail = wide || (short && rems >= BIG_BELOW);
+  root.classList.toggle('wide', wide);
+  root.classList.toggle('rail', rail);
+  root.classList.toggle('two', wide || (rail && rems >= TWO_FROM));
   return px;
 }
 
@@ -67,7 +81,8 @@ export function watchBars() {
   const tabs = document.querySelector('.tabs');
   const bar = document.querySelector('#actionbar');
   const measure = () => {
-    if (tabs) root.style.setProperty('--tabs-h', `${tabs.offsetHeight}px`);
+    // Con las pestañas a un lado (.rail) abajo no ocupan nada.
+    if (tabs) root.style.setProperty('--tabs-h', root.classList.contains('rail') ? '0px' : `${tabs.offsetHeight}px`);
     root.style.setProperty('--bar-h', bar && !bar.hidden ? `${bar.offsetHeight}px` : '0px');
   };
   if ('ResizeObserver' in window) {

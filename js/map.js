@@ -17,6 +17,39 @@ const HOUSE = '<svg viewBox="0 0 24 24" width="14" height="14"><path d="M4 11 12
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const ll = (p) => [p.lat, p.lon];
 
+// Al abrir un mapa, lo de detrás queda inerte y el foco pasa dentro; al cerrarlo, todo vuelve a como estaba.
+function beginModal(root, button) {
+  // Un campo de texto no cuenta: al volver saltaría el teclado.
+  const opener = document.activeElement?.matches('input, textarea') ? null : document.activeElement;
+  const attrs = opener?.id ? ['id'] : opener?.hasAttribute('data-action') ? opener.getAttributeNames().filter((a) => a.startsWith('data-')) : [];
+  const key = attrs.map((a) => `[${a}="${CSS.escape(opener.getAttribute(a))}"]`).join('');
+  const behind = [...document.querySelectorAll('.top, #view, .tabs, #actionbar, #sheet, #update, #mapview, #pickview')].filter((el) => el !== root).map((el) => [el, el.inert]);
+  const inert = root.inert;
+  root.inert = false;
+  behind.forEach(([el]) => { el.inert = true; });
+  root.querySelector(button).focus({ preventScroll: true });
+  return { root, opener, key, behind, inert };
+}
+
+function endModal(saved) {
+  if (!saved) return;
+  saved.root.inert = saved.inert;
+  saved.behind.forEach(([el, inert]) => { el.inert = inert; });
+  const opener = saved.opener?.isConnected ? saved.opener : saved.key ? document.querySelector(saved.key) : null;
+  const fallback = document.querySelector('#sheet:not([hidden]) .sheet') || document.getElementById('view');
+  (opener && !opener.disabled ? opener : fallback)?.focus({ preventScroll: true });
+}
+
+// Escape cierra solo la capa superior; las preguntas se atienden en app.js.
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape' || document.getElementById('ask')?.hidden === false) return;
+  const pick = document.getElementById('pickview')?.hidden === false;
+  if (!pick && document.getElementById('mapview')?.hidden !== false) return;
+  e.preventDefault(); e.stopImmediatePropagation();
+  if (pick) finishPick(null);
+  else close();
+}, true);
+
 let leaflet = null;
 function loadLeaflet() {
   if (!leaflet) {
@@ -35,13 +68,14 @@ function loadLeaflet() {
 }
 
 // mode: 'view' (mirar), 'select' (elegir entregas), 'spot' (decidir dónde aparcar)
-const st = { api: null, data: null, map: null, layers: null, zones: null, mode: 'view', selected: [], spot: null, rejected: [], busy: false };
+const st = { modal: null, api: null, data: null, map: null, layers: null, zones: null, mode: 'view', selected: [], spot: null, rejected: [], busy: false };
 
 /**
  * api.data(): { depot, returnToDepot, planned, current, unlocated, nav, zones,
  *   stops: [{id, name, label, lat, lon, windows, planWindows, service, done, leg, nav}] en orden,
  *   parking: [{key, ids, lat, lon, label, dum}] }
- * api.accept(ids, spot), api.remove(key): cambian la ruta y la recalculan (async). api.closed(): al cerrar.
+ * api.accept(ids, spot), api.remove(key), api.reorder(id, newPos): cambian la ruta y la recalculan (async).
+ * api.closed(): al cerrar.
  */
 export async function openMap(api) {
   st.api = api; st.mode = 'view'; st.selected = []; st.spot = null; st.rejected = [];
@@ -57,14 +91,23 @@ export async function openMap(api) {
       <div id="map"></div><div class="map-panel" id="map-panel" aria-live="polite"></div>`;
     document.body.append(root);
     root.addEventListener('click', onClick);
+    root.addEventListener('change', (e) => {
+      const el = e.target.closest('[data-reorder-id]');
+      if (!el || st.mode !== 'view' || st.busy) return;
+      st.map.closePopup();
+      run('Recalculando la ruta…', () => st.api.reorder(el.dataset.reorderId, Number(el.value)));
+    });
   }
   root.hidden = false;
   document.body.classList.add('map-open');
+  st.modal ||= beginModal(root, '[data-map="close"]');
   panel('<div class="small muted">Cargando el mapa…</div>');
   let L;
   try { L = await loadLeaflet(); } catch (e) { return panel(`<div class="notice warn">${esc(e.message)}. Comprueba la conexión.</div>`); }
   if (!st.map) {
-    st.map = L.map('map', { zoomControl: false, preferCanvas: true });
+    st.map = L.map('map', { zoomControl: false, preferCanvas: true,
+      zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 120,
+      fadeAnimation: true, zoomAnimation: true, markerZoomAnimation: true, tapTolerance: 15 });
     L.tileLayer(TILES, { maxZoom: 19, attribution: ATTR }).addTo(st.map);
     L.control.zoom({ position: 'topright' }).addTo(st.map);
     st.map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
@@ -82,6 +125,8 @@ function close() {
   if (root) root.hidden = true;
   document.body.classList.remove('map-open');
   st.api?.closed?.();
+  endModal(st.modal);
+  st.modal = null;
 }
 
 const parkOf = (id) => st.data.parking.find((p) => p.ids.includes(id));
@@ -142,7 +187,7 @@ function draw(fit) {
 }
 
 function fitRoute() {
-  if (st.bounds.length > 1) st.map.fitBounds(st.bounds, { padding: [36, 36], maxZoom: 17 });
+  if (st.bounds.length > 1) st.map.fitBounds(st.bounds, { paddingTopLeft: [32, 36], paddingBottomRight: [68, 44], maxZoom: 17 }); // a la derecha están los botones de zoom
   else st.map.setView(st.bounds[0], 15);
 }
 
@@ -176,9 +221,12 @@ function onStop(s, marker) {
   if (st.mode === 'spot') return;
   const leg = s.leg;
   const win = s.windows?.length ? s.windows.map(([a, b]) => `${fmt(a)}–${fmt(b)}`).join(', ') : 'cualquier hora';
+  const order = st.data.stops.map((x, i) => `<option value="${i + 1}"${x.id === s.id ? ' selected' : ''}>${i + 1}</option>`).join('');
   marker.bindPopup(`<b>${esc(s.name)}</b><br><span class="muted">${esc(s.label || '')}</span><br>
     ${s.entry != null ? `<b>Se entra por aquí</b>${s.entry ? `: ${esc(s.entry)}` : ''}<br>` : ''}
     ${leg ? `Llegada ${fmt(leg.arrive)} · ` : ''}Horario ${esc(win)}${parkOf(s.id) ? '<br>A pie desde el aparcamiento' : ''}
+    <div class="pop-actions"><label for="map-stop-order">Posición en la ruta</label>
+      <select id="map-stop-order" data-reorder-id="${esc(s.id)}">${order}</select></div>
     ${s.done ? '' : `<div class="pop-actions"><a href="${esc(s.nav)}"${String(s.nav).startsWith('intent:') ? '' : ' target="_blank" rel="noopener"'}>Abrir en ${st.data.nav === 'gmaps' ? 'Maps' : 'Waze'}</a></div>`}`).openPopup();
 }
 
@@ -263,10 +311,10 @@ function onClick(e) {
 // furgoneta para descargar (tocando el mapa, arrastrando el punto o con «Estoy aquí» si está allí mismo).
 // Devuelve { lat, lon } o null si se cancela. check(p) dice si el punto vale: { ok, text }.
 
-const pk = { map: null, layers: null, done: null, base: null, point: null, check: null, locate: null, busy: false };
+const pk = { modal: null, map: null, layers: null, done: null, base: null, point: null, check: null, locate: null, busy: false };
 
 export async function pickPoint({ base, start = null, name = '', check, locate }) {
-  if (pk.done) pk.done(null); // por si quedaba uno abierto
+  if (pk.done) finishPick(null); // por si quedaba uno abierto
   Object.assign(pk, { base, point: start ? { lat: start.lat, lon: start.lon } : null, check, locate, busy: false });
   let root = document.getElementById('pickview');
   if (!root) {
@@ -280,14 +328,11 @@ export async function pickPoint({ base, start = null, name = '', check, locate }
       <div id="pickmap"></div><div class="map-panel" id="pick-panel" aria-live="polite"></div>`;
     document.body.append(root);
     root.addEventListener('click', onPickClick);
-    // Escape cierra solo el mapa, no la ficha que hay debajo.
-    window.addEventListener('keydown', (e) => {
-      if (e.key === 'Escape' && !root.hidden) { e.stopPropagation(); finishPick(null); }
-    }, true);
   }
   document.getElementById('pick-name').textContent = name;
   root.hidden = false;
   document.body.classList.add('map-open');
+  pk.modal = beginModal(root, '[data-pick="cancel"]');
   pickPanel('<div class="small muted">Cargando el mapa…</div>');
   const result = new Promise((resolve) => { pk.done = resolve; });
   let L;
@@ -360,6 +405,8 @@ function finishPick(v) {
   if (document.getElementById('mapview')?.hidden !== false) document.body.classList.remove('map-open');
   const done = pk.done;
   pk.done = null;
+  endModal(pk.modal);
+  pk.modal = null;
   done?.(v);
 }
 

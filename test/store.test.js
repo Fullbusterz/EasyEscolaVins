@@ -5,6 +5,31 @@ const mem = new Map();
 globalThis.localStorage = { getItem: (k) => mem.get(k) ?? null, setItem: (k, v) => mem.set(k, String(v)), removeItem: (k) => mem.delete(k) };
 const store = await import('../js/store.js');
 
+test('mover una parada fija el orden manual sin cambiar la lista original', () => {
+  const r = { manual: null }, order = ['a', 'b', 'c', 'd'];
+  assert.equal(store.reorder(r, order, 'd', 2), true);
+  assert.deepEqual(r.manual, ['a', 'd', 'b', 'c']);
+  assert.deepEqual(order, ['a', 'b', 'c', 'd']);
+  assert.equal(store.reorder(r, r.manual, 'a', 4), true);
+  assert.deepEqual(r.manual, ['d', 'b', 'c', 'a']);
+});
+
+test('el orden manual limita la posición y no cambia ante ids ausentes o la misma posición', () => {
+  const r = { manual: null }, order = ['a', 'b', 'c'];
+  assert.equal(store.reorder(r, order, 'b', 2), false);
+  assert.equal(store.reorder(r, order, 'missing', 1), false);
+  assert.equal(store.reorder(r, order, 'a', NaN), false);
+  assert.equal(r.manual, null);
+  assert.equal(store.reorder(r, order, 'c', -10), true);
+  assert.deepEqual(r.manual, ['c', 'a', 'b']);
+  assert.equal(store.reorder(r, r.manual, 'c', 99), true);
+  assert.deepEqual(r.manual, ['a', 'b', 'c']);
+  const manual = r.manual;
+  assert.equal(store.reorder(r, manual, 'c', 3), false);
+  assert.equal(r.manual, manual);
+  assert.equal(store.reorder(r, [], 'c', 1), false);
+});
+
 test('importar un archivo manipulado no cuela HTML ni tipos raros', () => {
   const evil = JSON.stringify({ clients: {
     a: { name: 'Bar <b>X</b>', visits: '<img src=x onerror=alert(1)>', service: '"><img src=x>', windows: 'abc', phone: 600123123, lat: '41', lon: 2, updatedAt: 9e15 },
@@ -118,6 +143,30 @@ test('pasar configuración: almacén y horario, nunca las claves; al importar so
   assert.equal(store.settings().shiftStart, '07:00');
   assert.notEqual(store.settings().nav, 'javascript:');
   assert.ok(store.settings().service <= 180);
+});
+
+test('pegar configuración reconstruye almacén, horario y clientes con el texto exportado', () => {
+  const previous = { ...store.settings() };
+  const depot = { name: 'Almacén compañero', lat: 41.38, lon: 2.09 };
+  store.setSettings({ depot, shiftStart: '06:45' });
+  store.rememberClient({ name: 'Celler Texto Pegado', address: 'C/ Major 7', windows: [[540, 780]], phone: '600123456' });
+  const text = store.exportConfig();
+  const cfg = JSON.parse(text);
+  assert.equal(cfg.kind, 'config');
+
+  store.setSettings({ depot: store.DEFAULT_DEPOT, shiftStart: '08:30' });
+  store.forgetClient('celler texto pegado');
+  store.applyConfig(cfg.settings);
+  const result = store.importClients(text);
+  assert.deepEqual(store.settings().depot, depot);
+  assert.equal(store.settings().shiftStart, '06:45');
+  assert.equal(result.added, 1);
+  const client = store.findClient('celler texto pegado');
+  assert.equal(client.address, 'C/ Major 7');
+  assert.deepEqual(client.windows, [[540, 780]]);
+  assert.equal(client.phone, '600123456');
+  store.setSettings(previous);
+  store.forgetClient('celler texto pegado');
 });
 
 test('lo que dices que tardas se guarda en el cliente y se sanea', () => {
