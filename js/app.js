@@ -14,7 +14,7 @@ import { parsePortal, readPortalHash, bridgeUrl, portalReaderBody } from './port
 import * as store from './store.js';
 import { watchTextSize, watchBars } from './textsize.js';
 
-export const VERSION = '1.22.0';
+export const VERSION = '1.22.1';
 
 // ---------- Utilidades ----------
 
