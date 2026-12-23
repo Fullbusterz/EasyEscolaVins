@@ -14,7 +14,7 @@ import { parsePortal, readPortalHash, bridgeUrl, portalReaderBody } from './port
 import * as store from './store.js';
 import { watchTextSize, watchBars } from './textsize.js';
 
-export const VERSION = '1.21.0';
+export const VERSION = '1.22.0';
 
 // ---------- Utilidades ----------
 
@@ -26,6 +26,29 @@ const todayIso = () => store.isoDate();
 const addDays = (iso, n) => { const d = new Date(iso + 'T12:00:00'); d.setDate(d.getDate() + n); return store.isoDate(d); };
 const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
 const smooth = () => (matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth');
+
+// Repintar cambia el HTML y el foco se pierde: se apunta qué lo tenía y se devuelve a su equivalente.
+function rememberFocus(container) {
+  const el = document.activeElement;
+  if (!el || !container.contains(el)) return null;
+  const attrs = el.id ? ['id'] : el.hasAttribute('data-action') ? el.getAttributeNames().filter((a) => a.startsWith('data-')) : el.hasAttribute('data-win') ? ['data-win', 'data-end'] : [];
+  const key = attrs.map((a) => `[${a}="${CSS.escape(el.getAttribute(a))}"]`).join('');
+  let selection = null;
+  try { if (el.selectionStart != null) selection = [el.selectionStart, el.selectionEnd, el.selectionDirection]; } catch {}
+  return { element: el, key, selection };
+}
+
+// Lo que abre una hoja. Un campo de texto no cuenta: al cerrarla saltaría el teclado.
+const openerOf = () => (document.activeElement?.matches('input, textarea') ? null : rememberFocus(document));
+
+function restoreFocus(saved, container = document, fallback = null) {
+  if (!saved) return;
+  const el = saved.element.isConnected && container.contains(saved.element) ? saved.element : saved.key ? $(saved.key, container) : null;
+  const target = el && !el.disabled ? el : fallback;
+  if (target?.closest('[inert], [hidden]')) return;
+  target?.focus({ preventScroll: true });
+  try { if (saved.selection && target === el) el.setSelectionRange(...saved.selection); } catch {}
+}
 
 const I = {
   pin: '<svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21Z" fill="none" stroke="currentColor" stroke-width="1.7"/><circle cx="12" cy="9.5" r="2.5" fill="currentColor"/></svg>',
@@ -86,12 +109,23 @@ const ui = {
 
 function toast(msg, ms = 2600, action = null) {
   const t = $('#toast');
+  clearTimeout(toast._clear);
   t.innerHTML = `<span>${esc(msg)}</span>${action ? `<button class="toast-btn" data-toast-action>${esc(action.label)}</button>` : ''}`;
   toast._action = action?.fn || null;
   t.classList.toggle('has-action', !!action);
   t.classList.add('show');
   clearTimeout(toast._t);
-  toast._t = setTimeout(() => { t.classList.remove('show'); toast._action = null; }, ms);
+  toast._t = setTimeout(hideToast, ms);
+}
+
+function hideToast() {
+  const t = $('#toast');
+  clearTimeout(toast._t);
+  clearTimeout(toast._clear);
+  t.classList.remove('show');
+  toast._action = null;
+  $('[data-toast-action]', t)?.setAttribute('disabled', '');
+  toast._clear = setTimeout(() => { t.innerHTML = ''; t.classList.remove('has-action'); }, 250);
 }
 
 function windowsChips(windows) {
@@ -163,9 +197,11 @@ function loadChip(x) {
     : l.big >= l.boxes ? `${plural(l.boxes, 'caja grande', 'cajas grandes')}`
     : l.big ? `${plural(l.boxes, 'caja', 'cajas')} (${l.big} ${l.big === 1 ? 'grande' : 'grandes'})`
     : plural(l.boxes, 'caja', 'cajas');
-  const what = esc([cajas, l.loose ? `${l.loose} sueltas` : ''].filter(Boolean).join(' + '));
+  const what = esc([cajas, l.loose ? plural(l.loose, 'suelta', 'sueltas') : ''].filter(Boolean).join(' + '));
+  const big = bigOrder(l);
+  if (!what && !big) return '';
   const viajes = extra ? ` · ${extra + 1} viajes` : '';
-  return bigOrder(l) ? `<span class="chip big">Pedido grande · ${what}${viajes}</span>` : `<span class="chip any">${what}${viajes}</span>`;
+  return big ? `<span class="chip big">Pedido grande${what ? ` · ${what}` : ''}${viajes}</span>` : `<span class="chip any">${what}${viajes}</span>`;
 }
 // El tiempo que ha dicho el repartidor para esta parada: manda sobre lo que calcularía la app.
 function toldChip(x) {
@@ -327,7 +363,12 @@ function defaultDate() {
 // ---------- Render principal ----------
 
 function render() {
-  document.querySelectorAll('.tab').forEach((b) => b.classList.toggle('on', b.dataset.tab === ui.tab));
+  document.querySelectorAll('.tab').forEach((b) => {
+    const active = b.dataset.tab === ui.tab;
+    b.classList.toggle('on', active);
+    if (active) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   const eng = $('#engine');
   const traffic = !!tomtomKey(), road = !!orsKey();
   eng.className = `engine ${traffic || road ? 'live' : 'off'}`;
@@ -335,6 +376,7 @@ function render() {
   eng.setAttribute('aria-label', traffic ? 'Tráfico real. Abrir ajustes' : road ? 'Tiempos reales. Abrir ajustes' : 'Sin tráfico. Abrir ajustes');
 
   const view = $('#view');
+  const viewFocus = rememberFocus(view), barFocus = rememberFocus($('#actionbar'));
   let bar = '';
   if (ui.tab === 'route') {
     $('#title').textContent = 'Ruta';
@@ -352,6 +394,8 @@ function render() {
   document.body.classList.toggle('has-actionbar', !!bar);
   measureBars();
   renderUpdate();
+  restoreFocus(viewFocus, view);
+  restoreFocus(barFocus, $('#actionbar'));
   renderSheet();
 }
 
@@ -417,7 +461,7 @@ function firstSteps() {
   }
   steps.push(step(store.clientList().length > 0, ++n, '¿Te pasa un compañero sus clientes?',
     `<div class="small muted">Si te ha mandado su archivo, impórtalo y tendrás sus clientes y el almacén.</div>
-     <label class="btn line block" style="cursor:pointer;margin-top:10px">Importar archivo<input type="file" id="import-file" accept="application/json,.json" hidden></label>`));
+     <label class="btn line block" style="cursor:pointer;margin-top:10px">Importar archivo<input type="file" id="import-file" accept="application/json,.json" class="sr-file"></label>`));
   steps.push(step(false, ++n, 'Practica una ruta',
     `<div class="small muted">6 paradas de ejemplo. Se borra con un toque.</div>
      <button class="btn ghost block" data-action="demo" style="margin-top:10px">Probar una ruta de ejemplo</button>`));
@@ -474,7 +518,7 @@ function renderPlanning(r) {
   const dirty = isDirty(r);
   const stops = orderedStops(r);
   const legs = !dirty && r.plan ? new Map(r.plan.legs.map((l) => [l.id, l])) : new Map();
-  let html = dayBar() + demoBanner(r);
+  let html = (r.stops.length ? '<div class="cols"><div class="side">' : '') + dayBar() + demoBanner(r);
 
   if (!r.stops.length) {
     html += store.clientList().length ? `<div class="empty">
@@ -518,23 +562,33 @@ function renderPlanning(r) {
   const unloc = r.stops.filter((x) => !located(x)).length;
   if (unloc) html += `<div class="notice warn">${I.warn}<div>${unloc === 1 ? '1 parada sin ubicar: tócala' : `${unloc} paradas sin ubicar: tócalas`} para buscar la dirección.</div></div>`;
 
-  // Con paradas ya puestas, el botón dorado es el de la ruta (Optimizar / Empezar): este pasa a segundo plano.
-  const bringCls = r.stops.length ? 'line' : 'gold big';
-  if (portalNative()) html += `<button class="btn ${bringCls} block" data-action="native-portal" style="margin:14px 0 10px">${I.go}Traer la ruta del portal</button>`;
-  else if (portalApp()) html += `<a class="btn ${bringCls} block" href="${esc(portalIntent())}" style="margin:14px 0 10px">Traer la ruta del portal</a>`;
-  // Sin APK el marcador hace lo mismo (en Android no: Chrome y Edge no ejecutan marcadores).
-  else if (!isAndroid) html += `<button class="btn ${bringCls} block" data-action="open-bring" style="margin:14px 0 10px">Traer la ruta del portal</button>`;
-  html += `<div class="actions2">
-    <button class="btn ghost" data-action="open-paste">${I.paste}Pegar lista</button>
-    <button class="btn ghost" data-action="open-stop">${I.plus}Añadir parada</button>
-  </div>`;
+  if (r.stops.length) {
+    const native = portalNative(), app = !native && portalApp();
+    html += `<div class="actions3${native || app || !isAndroid ? '' : ' two'}">`;
+    if (native) html += `<button class="btn ghost tile" data-action="native-portal" aria-label="Traer la ruta del portal">${I.go}<span>Del portal</span></button>`;
+    else if (app) html += `<a class="btn ghost tile" href="${esc(portalIntent())}" aria-label="Traer la ruta del portal">${I.go}<span>Del portal</span></a>`;
+    else if (!isAndroid) html += `<button class="btn ghost tile" data-action="open-bring" aria-label="Traer la ruta del portal">${I.go}<span>Del portal</span></button>`;
+    html += `<button class="btn ghost tile" data-action="open-paste">${I.paste}<span>Pegar lista</span></button>
+      <button class="btn ghost tile" data-action="open-stop">${I.plus}<span>Añadir parada</span></button></div>`;
+  } else {
+    const bringCls = 'gold big';
+    if (portalNative()) html += `<button class="btn ${bringCls} block" data-action="native-portal" style="margin:14px 0 10px">${I.go}Traer la ruta del portal</button>`;
+    else if (portalApp()) html += `<a class="btn ${bringCls} block" href="${esc(portalIntent())}" style="margin:14px 0 10px">Traer la ruta del portal</a>`;
+    // Sin APK el marcador hace lo mismo (en Android no: Chrome y Edge no ejecutan marcadores).
+    else if (!isAndroid) html += `<button class="btn ${bringCls} block" data-action="open-bring" style="margin:14px 0 10px">Traer la ruta del portal</button>`;
+    html += `<div class="actions2">
+      <button class="btn ghost" data-action="open-paste">${I.paste}Pegar lista</button>
+      <button class="btn ghost" data-action="open-stop">${I.plus}Añadir parada</button>
+    </div>`;
+  }
 
   if (stops.length) {
+    html += '</div><div class="list">';
     if (r.manual && !dirty) html += manualNotice();
     html += `<div class="section-head"><h2 class="section-title">${dirty ? 'Paradas' : r.manual ? 'Tu orden' : 'Orden óptimo'}</h2>
       <span class="head-btns">${reorderButton(r)}<button class="btn line small" data-action="open-map">${I.map}Mapa</button></span></div><ol class="stops">`;
     html += stops.map((st, i) => stopCard(st, i + 1, legs.get(st.id), '', parkingOf(r, st.id))).join('');
-    html += '</ol>';
+    html += '</ol></div>';
   }
 
   const canPlan = r.stops.some((x) => located(x) && !x.done);
@@ -557,7 +611,7 @@ function renderPlanning(r) {
     }
     html += '</div>';
   }
-  return html;
+  return html + (r.stops.length ? '</div>' : '');
 }
 
 // De dónde salen las horas de la ruta, en palabras. Conserva los textos de planes antiguos.
@@ -599,8 +653,10 @@ function sheetReorder(sh) {
       <button class="iconbtn" data-action="reorder-move" data-id="${esc(x.id)}" data-d="-1" aria-label="Subir ${esc(x.name || '')}" ${i === 0 ? 'disabled' : ''}>${I.up}</button>
       <button class="iconbtn" data-action="reorder-move" data-id="${esc(x.id)}" data-d="1" aria-label="Bajar ${esc(x.name || '')}" ${i === last ? 'disabled' : ''}>${I.down}</button>
     </li>`).join('')}</ol>
-    <div class="foot">
+    <div class="save-bar">
       <button class="btn gold big block" data-action="reorder-save">Guardar este orden</button>
+    </div>
+    <div class="foot">
       ${r.manual ? '<button class="btn line block" data-action="order-auto">Volver al orden óptimo</button>' : ''}
       <button class="btn ghost block" data-action="close">Cancelar</button>
     </div>`;
@@ -661,7 +717,7 @@ function renderActive(r) {
   const cur = r.stops.find((x) => x.id === r.current && !x.done);
   const legs = new Map((r.plan?.legs || []).map((l) => [l.id, l]));
   const pendingCount = r.stops.filter((x) => !x.done).length;
-  let html = enRouteBar(r) + demoBanner(r);
+  let html = '<div class="cols"><div class="side">' + enRouteBar(r) + demoBanner(r);
 
   if (r.lastChange) {
     html += `<div class="notice compact ${r.lastChange.kind === 'changed' ? 'gold' : 'info'}">${r.lastChange.kind === 'changed' ? I.spark : I.check}<div class="grow">${esc(r.lastChange.text)}</div>
@@ -687,7 +743,7 @@ function renderActive(r) {
         <div><b>${leg ? Math.round(leg.drive) : '–'}</b><span>min de viaje</span></div>
         <div><b>${ws.value}</b><span>${ws.label}</span></div>
       </div>
-      ${cur.notes ? `<details class="notes"><summary>${I.info}<span class="clamp2">${esc(cur.notes)}</span></summary><p>${esc(cur.notes)}</p></details>` : ''}
+      ${cur.notes ? `<details class="notes"><summary aria-label="Notas de la entrega">${I.info}<span class="clamp2">${esc(cur.notes)}</span></summary><p>${esc(cur.notes)}</p></details>` : ''}
       <div class="minor">
         <a class="pill spro" href="${esc(sproUrl())}" data-action="spro" data-keep-default="1">${I.pin}SPRO · ${dumChip(r, cur) ? 'otra vez' : 'aparcar'}</a>
         ${cur.phone ? `<a class="pill" href="tel:${esc(cur.phone.replace(/[^\d+]/g, ''))}">${I.phone}Llamar</a>` : ''}
@@ -699,6 +755,7 @@ function renderActive(r) {
     </section>`;
   }
 
+  html += '</div><div class="list">';
   const upcoming = (r.plan?.order || []).filter((id) => id !== r.current).map((id) => r.stops.find((x) => x.id === id)).filter((x) => x && !x.done);
   if (upcoming.length) {
     if (r.manual) html += manualNotice();
@@ -706,7 +763,7 @@ function renderActive(r) {
       <span class="head-btns">${reorderButton(r)}<button class="btn line small" data-action="open-map">${I.map}Mapa</button></span></div><ol class="stops">${upcoming.map((x, i) => stopCard(x, finished + i + 2, legs.get(x.id), '', parkingOf(r, x.id))).join('')}</ol>`;
   }
   html += finishedList(r);
-  html += `<div style="text-align:center;margin-top:18px"><button class="linkbtn" data-action="stop-route">Volver a planificar</button></div>`;
+  html += `<div style="text-align:center;margin-top:18px"><button class="linkbtn" data-action="stop-route">Volver a planificar</button></div></div></div>`;
   return html;
 }
 
@@ -771,18 +828,19 @@ function renderClients() {
   const q = clientKey(ui.clientFilter);
   const all = store.clientList();
   const list = all.filter((c) => !q || c.key.includes(q) || clientKey(c.address || '').includes(q));
-  let html = `<div class="search">${I.search}<input class="input" id="client-search" type="search" aria-label="Buscar cliente o dirección" placeholder="Buscar cliente o dirección" value="${esc(ui.clientFilter)}" autocomplete="off"></div>`;
+  let html = `<div class="search">${I.search}<input class="input" id="client-search" type="search" aria-label="Buscar cliente o dirección" placeholder="Buscar cliente o dirección" value="${esc(ui.clientFilter)}" autocomplete="off" enterkeyhint="search"></div>`;
+  if (q && !list.length) return html + `<div class="empty small">Ningún cliente coincide con «${esc(ui.clientFilter)}».</div>`;
   if (!all.length) {
     html += `<div class="empty"><div class="serif">La memoria está vacía</div><div class="small">Cada cliente que añadas a una ruta se guarda aquí con su dirección y su horario de entrega. Si un compañero te pasa su archivo de clientes, impórtalo en Ajustes.</div>
       <button class="btn line" style="margin-top:14px" data-action="tab" data-tab="settings">Importar clientes</button></div>`;
     return html;
   }
-  html += `<div class="muted small" style="margin:0 2px 10px">${list.length === 1 ? '1 cliente recordado' : `${list.length} clientes recordados`}</div>`;
-  html += list.map((c) => `<button class="client" data-action="edit-client" data-key="${esc(c.key)}">
+  html += `<div class="muted small" style="margin:0 2px 10px">${plural(list.length, 'cliente recordado', 'clientes recordados')}</div>`;
+  html += `<div class="clients">${list.map((c) => `<button class="client" data-action="edit-client" data-key="${esc(c.key)}">
       <span class="row between"><span class="name ellipsis">${esc(c.name)}</span>${c.visits ? `<span class="tiny faint">${esc(plural(c.visits, 'visita', 'visitas'))}</span>` : ''}</span>
       <span class="addr ellipsis">${esc(c.label || c.address || 'Sin dirección')}</span>
       <span class="chips">${windowsChips(c.windows)}${timingChip(c)}${toldChip(c)}${toldOf(c) == null && c.serviceLearned ? `<span class="chip any">Descarga ~${esc(c.service)} min</span>` : ''}${entryChip(c)}${c.needsCheck ? '<span class="chip check">Revisar dirección</span>' : ''}</span>
-    </button>`).join('');
+    </button>`).join('')}</div>`;
   return html;
 }
 
@@ -855,7 +913,7 @@ function sheetTold(sh) {
   if (!list.length) {
     return `<h2 id="sheet-title">Tiempos de las paradas</h2>
       <div class="small muted">No queda ninguna parada pendiente.</div>
-      <div class="foot"><button class="btn gold big block" data-action="close">Cerrar</button></div>`;
+      <div class="save-bar"><button class="btn gold big block" data-action="close">Cerrar</button></div>`;
   }
   const one = list.length === 1 && !rest.length;
   return `<h2 id="sheet-title">${one ? `¿Cuánto tardarás en ${esc(list[0].name || list[0].address)}?` : '¿Cuánto crees que tardarás?'}</h2>
@@ -863,10 +921,10 @@ function sheetTold(sh) {
     ${rest.length ? `<div class="notice info" style="margin:0 0 12px">${I.clock}<div class="grow">Te pregunto por ${list.length === 1 ? 'la parada' : `las ${list.length} paradas`} donde mi cuenta es más floja. De ${rest.length === 1 ? 'la otra' : `las otras ${rest.length}`} ya sé lo que suele costar, así que no te las pongo.</div></div>` : ''}
     <ul class="parsed">${list.map(toldRow).join('')}</ul>
     ${rest.length ? `<button class="btn line block" data-action="told-all" style="margin-top:10px">Preguntar también por ${rest.length === 1 ? 'la otra parada' : `las otras ${rest.length} paradas`}</button>` : ''}
-    <div class="foot">
+    <div class="save-bar">
       <button class="btn gold big block" data-action="close">${sh.changed ? 'Listo · recalcular' : 'Listo'}</button>
-      ${one ? '' : '<button class="btn ghost block" data-action="told-never">No volver a preguntarme</button>'}
-    </div>`;
+    </div>
+    ${one ? '' : '<div class="foot"><button class="btn ghost block" data-action="told-never">No volver a preguntarme</button></div>'}`;
 }
 
 // Al traer una ruta nueva se pregunta por las paradas de las que no se sabe nada. Se puede apagar en Ajustes.
@@ -1054,7 +1112,7 @@ function renderSettings() {
     <button class="btn line block" data-action="export-config">Pasar configuración a un compañero</button>
     <div class="actions2" style="margin:10px 0 0">
       <button class="btn ghost" data-action="export">Pasar clientes</button>
-      <label class="btn ghost" style="cursor:pointer">Importar<input type="file" id="import-file" accept="application/json,.json" hidden></label>
+      <label class="btn ghost" style="cursor:pointer">Importar<input type="file" id="import-file" accept="application/json,.json" class="sr-file"></label>
       <button class="btn ghost" style="grid-column:1 / -1" data-action="paste-config">Pegar configuración</button>
     </div>
     <div class="hint" style="margin:10px 0 0">Al importar no se borra nada: se suma a lo que ya hay.</div>
@@ -1101,11 +1159,12 @@ function snapshot(sh) {
 }
 
 function openSheet(sheet) {
+  sheet.opener = openerOf();
   sheet.initial = snapshot(sheet);
   ui.sheet = sheet;
   renderSheet();
   background().forEach((el) => el && (el.inert = true));
-  $('.sheet')?.focus();
+  $('.sheet')?.focus({ preventScroll: true });
   if (sheet.kind === 'share') {
     const el = $('#share-text');
     el.focus(); el.setSelectionRange(0, el.value.length);
@@ -1113,9 +1172,11 @@ function openSheet(sheet) {
 }
 
 function closeSheet() {
+  const opener = ui.sheet?.opener;
   ui.sheet = null;
   background().forEach((el) => el && (el.inert = false));
   renderSheet();
+  restoreFocus(opener, document, $('#view'));
 }
 
 // Pregunta de sí/no con el diseño de la app. El confirm() del navegador a veces no llega a mostrarse
@@ -1123,7 +1184,8 @@ function closeSheet() {
 function ask(text, { ok = 'Aceptar', danger = false } = {}) {
   return new Promise((resolve) => {
     const box = $('#ask');
-    const prevFocus = document.activeElement;
+    const prevFocus = rememberFocus(document);
+    const behind = [...document.body.children].filter((el) => el !== box).map((el) => [el, el.inert]);
     box.innerHTML = `<div class="ask" role="alertdialog" aria-modal="true" aria-labelledby="ask-text">
       <p id="ask-text">${esc(text)}</p>
       <div class="actions2" style="margin:0">
@@ -1131,8 +1193,14 @@ function ask(text, { ok = 'Aceptar', danger = false } = {}) {
         <button class="btn ${danger ? 'danger' : 'gold'}" data-ask="1">${esc(ok)}</button>
       </div></div>`;
     box.hidden = false;
-    $('[data-ask="1"]', box).focus();
-    const done = (v) => { box.hidden = true; box.innerHTML = ''; box.onclick = null; prevFocus?.focus?.(); resolve(v); };
+    behind.forEach(([el]) => { el.inert = true; });
+    $(`[data-ask="${danger ? '0' : '1'}"]`, box).focus({ preventScroll: true });
+    const done = (v) => {
+      box.hidden = true; box.innerHTML = ''; box.onclick = null;
+      behind.forEach(([el, inert]) => { el.inert = inert; });
+      restoreFocus(prevFocus, document, $('.sheet') || $('#view'));
+      resolve(v);
+    };
     box.onclick = (e) => {
       const b = e.target.closest('[data-ask]');
       if (b) done(b.dataset.ask === '1');
@@ -1160,6 +1228,7 @@ async function requestCloseSheet() {
 
 function renderSheet() {
   const wrap = $('#sheet');
+  const savedFocus = rememberFocus(wrap);
   const sh = ui.sheet;
   if (!sh) { wrap.hidden = true; wrap.innerHTML = ''; document.body.style.overflow = ''; return; }
   const scroll = $('.sheet', wrap)?.scrollTop || 0;
@@ -1177,6 +1246,7 @@ function renderSheet() {
   wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1"><div class="grab" aria-hidden="true"></div><button class="iconbtn sheet-x" data-action="close" aria-label="Cerrar">${I.x}</button>${body}</div>`;
   $('.sheet', wrap).scrollTop = scroll;
   if (sh.kind === 'reorder') bindReorderDrag($('.reorder', wrap), sh);
+  restoreFocus(savedFocus, wrap, $('.sheet', wrap));
 }
 
 function candidatesHtml(sh) {
@@ -1184,7 +1254,7 @@ function candidatesHtml(sh) {
   if (sh.candidates?.length) {
     return `<div class="candidates">${sh.candidates.map((c, i) => `<button class="cand ${sh.picked === i ? 'on' : ''}" data-action="pick" data-i="${i}" aria-pressed="${sh.picked === i}">${I.pin}<span>${esc(c.label)}${c.doubt ? `<span class="doubt">${c.otherTown ? 'Otra población' : c.otherNumber ? 'Otro número' : 'Otra calle'}: compruébala</span>` : ''}</span></button>`).join('')}</div>`;
   }
-  if (sh.candidates && !sh.candidates.length) return '<div class="hint" style="color:var(--warn)">No he encontrado esa dirección. Prueba con calle, número y población, o pega un enlace de mapas.</div>';
+  if (sh.candidates && !sh.candidates.length) return '<div class="hint" style="color:var(--warn)" role="status">No he encontrado esa dirección. Prueba con calle, número y población, o pega un enlace de mapas.</div>';
   return '';
 }
 
@@ -1195,12 +1265,12 @@ function sheetStop(sh) {
   const names = store.clientList().map((c) => `<option value="${esc(c.name)}">`).join('');
   return `<h2 id="sheet-title">${isClient ? 'Cliente' : sh.id ? 'Editar parada' : 'Nueva parada'}</h2>
     <label class="field"><span>Cliente</span>
-      <input class="input" id="f-name" list="client-names" value="${esc(d.name)}" placeholder="Ej. Vinos Paco" autocomplete="off">
+      <input class="input" id="f-name" list="client-names" value="${esc(d.name)}" placeholder="Ej. Vinos Paco" autocomplete="off" enterkeyhint="next">
       <datalist id="client-names">${names}</datalist>
     </label>
     ${remembered && !sh.id ? `<div class="hint"><span class="chip mem">Recordado</span> dirección y horario rellenados de la última vez</div>` : ''}
     <label class="field"><span>Dirección</span>
-      <span class="input-row"><input class="input" id="f-address" value="${esc(d.address)}" placeholder="Calle, número, población" autocomplete="off">
+      <span class="input-row"><input class="input" id="f-address" value="${esc(d.address)}" placeholder="Calle, número, población" autocomplete="off" enterkeyhint="search">
       <button class="btn line" data-action="search-address" aria-label="Buscar dirección">${I.search}</button></span>
     </label>
     ${candidatesHtml(sh)}
@@ -1243,13 +1313,15 @@ function sheetStop(sh) {
     <div class="input-row">
       <label class="field" style="flex:1"><span>Descarga (min)</span><input class="input" type="number" inputmode="numeric" id="f-service" value="${esc(d.service ?? settings().service)}" min="1" max="120"></label>
       <label class="field" style="flex:1"><span>Aparcar (min)</span><input class="input" type="number" inputmode="numeric" id="f-park" value="${esc(d.park ?? settings().park)}" min="0" max="120"></label>
-      <label class="field" style="flex:1.4"><span>Teléfono</span><input class="input" type="tel" id="f-phone" value="${esc(d.phone || '')}" placeholder="Opcional"></label>
     </div>
     ${serviceHint(sh)}
-    <label class="field"><span>Notas para la entrega</span><textarea class="input notes-field" id="f-notes" rows="3" placeholder="Ej. entrar por la puerta de atrás o plaza DUM 08-123">${esc(d.notes || '')}</textarea></label>
+    <label class="field"><span>Teléfono</span><input class="input" type="tel" id="f-phone" value="${esc(d.phone || '')}" placeholder="Opcional" autocomplete="off" inputmode="tel" enterkeyhint="done"></label>
+    <label class="field"><span>Notas para la entrega</span><textarea class="input notes-field" id="f-notes" rows="3" placeholder="Ej. entrar por la puerta de atrás o plaza DUM 08-123" enterkeyhint="done">${esc(d.notes || '')}</textarea></label>
 
+    <div class="save-bar">
+      <button class="btn gold big block" data-action="save-stop" ${sh.saving ? 'disabled' : ''}>${sh.saving ? '<span class="spin"></span>Guardando…' : isClient ? 'Guardar cliente' : sh.id ? 'Guardar' : 'Añadir a la ruta'}</button>
+    </div>
     <div class="foot">
-      <button class="btn gold big block" data-action="save-stop">${isClient ? 'Guardar cliente' : sh.id ? 'Guardar' : 'Añadir a la ruta'}</button>
       ${isClient ? `<button class="btn ghost block" data-action="client-to-route">Añadir a la ruta de ${esc(dayName(ui.date).rel.toLowerCase())}</button>` : ''}
       ${sh.id && !isClient ? '<button class="btn danger block" data-action="remove-stop">Quitar de la ruta</button>' : ''}
       ${isClient ? '<button class="btn danger block" data-action="forget-client">Olvidar este cliente</button>' : ''}
@@ -1266,7 +1338,7 @@ function entryBlock(d) {
   }
   return `<div class="entry-box">
       <div class="entry-head">${I.pin}<span><b>Se entra por otro sitio</b>, a ${Math.round(entryDistanceM(d, e))} m de la dirección. La ruta y ${settings().nav === 'gmaps' ? 'Maps' : 'Waze'} van ahí.</span></div>
-      <label class="field"><span>Qué es (opcional)</span><input class="input" id="f-entry-note" maxlength="80" value="${esc(e.note)}" placeholder="Ej. rampa de mercancías por c/ Girona" autocomplete="off"></label>
+      <label class="field"><span>Qué es (opcional)</span><input class="input" id="f-entry-note" maxlength="80" value="${esc(e.note)}" placeholder="Ej. rampa de mercancías por c/ Girona" autocomplete="off" enterkeyhint="next"></label>
       <div class="actions2" style="margin-bottom:8px"><button class="btn line" data-action="pick-entry">Moverlo en el mapa</button><button class="btn ghost" data-action="clear-entry">Quitar</button></div>
     </div>`;
 }
@@ -1309,8 +1381,8 @@ function serviceHint(sh) {
     parts.push(extra ? `Los ${extra + 1} viajes con la carretilla de hoy van dentro de esos minutos.` : 'Mientras esté puesto, la descarga y lo de aparcar no se usan.');
     if (mem?.serviceLearned || mem?.parkLearned) parts.push(`Medido aquí: ~${Math.round(serviceFor({ service: mem.service, park: mem.park, load }, settings()))} min.`);
   } else {
-    if (mem?.serviceLearned && mem.service === d.service) parts.push(`La descarga está aprendida de tus últimas ${mem.serviceLog.length} entregas aquí.`);
-    if (mem?.parkLearned && mem.park === d.park) parts.push(`Lo de aparcar también: ${mem.park} min de mediana en ${mem.parkLog.length} veces.`);
+    if (mem?.serviceLearned && mem.service === d.service) parts.push(`La descarga está aprendida de ${mem.serviceLog.length === 1 ? 'tu última entrega' : `tus últimas ${plural(mem.serviceLog.length, 'entrega', 'entregas')}`} aquí.`);
+    if (mem?.parkLearned && mem.park === d.park) parts.push(`Lo de aparcar también: ${mem.park} min de mediana en ${plural(mem.parkLog.length, 'vez', 'veces')}.`);
     if (extra) parts.push(`Hoy son ${extra + 1} viajes con la carretilla: ${total} min en total.`);
   }
   if (total > DUM_MINUTES) parts.push(`Si aparcas en zona DUM, el máximo son ${DUM_MINUTES} min (60 con vehículo de cero emisiones).`);
@@ -1324,8 +1396,10 @@ function sheetShare(sh) {
   return `<h2 id="sheet-title">${esc(sh.title)}</h2>
     <div class="small muted" style="margin:-6px 0 12px" id="share-help">Copia este texto y pásaselo a tu compañero por WhatsApp o mensaje. Él lo pega en Ajustes → Importar → «Pegar configuración».</div>
     <label class="field"><textarea class="input" id="share-text" readonly spellcheck="false" aria-label="Texto para compartir" aria-describedby="share-help">${esc(sh.text)}</textarea></label>
-    <div class="foot">
+    <div class="save-bar">
       <button class="btn gold big block" data-action="copy-share">Copiar</button>
+    </div>
+    <div class="foot">
       <button class="btn ghost block" data-action="close">Cerrar</button>
     </div>`;
 }
@@ -1335,8 +1409,10 @@ function sheetPasteConfig(sh) {
     <div class="small muted" style="margin:-6px 0 12px" id="paste-config-help">Pega aquí el texto que te ha pasado tu compañero.</div>
     <label class="field"><textarea class="input" id="f-paste-config" spellcheck="false" aria-label="Configuración de un compañero" aria-describedby="paste-config-help">${esc(sh.text || '')}</textarea></label>
     <div class="actions2" style="margin:-4px 0 12px"><button class="btn line" data-action="paste-config-clip">${I.paste}Pegar lo copiado</button></div>
-    <div class="foot">
+    <div class="save-bar">
       <button class="btn gold big block" data-action="paste-config-do">Importar</button>
+    </div>
+    <div class="foot">
       <button class="btn ghost block" data-action="close">Cancelar</button>
     </div>`;
 }
@@ -1355,10 +1431,12 @@ function sheetPaste(sh) {
         return `<li><b>${esc(it.name)}</b>${mem ? ' <span class="chip mem">Recordado</span>' : ''}<div class="muted small">${esc(it.address || mem?.address || 'Sin dirección: la buscaré por el nombre')}</div>
           <div class="chips" style="margin-top:6px">${windowsChips(it.windows.length ? it.windows : mem?.windows)}</div></li>`;
       }).join('')}</ul>` : ''}
-    <div class="foot">
+    <div class="save-bar">
       ${sh.busy ? `<button class="btn gold big block" disabled><span class="spin"></span>${esc(sh.busy)}</button>`
         : items ? `<button class="btn gold big block" data-action="paste-add">${items.length === 1 ? 'Añadir 1 parada' : `Añadir ${items.length} paradas`}</button>`
         : '<button class="btn gold big block" data-action="paste-read">Leer lista</button>'}
+    </div>
+    <div class="foot">
       <button class="btn ghost block" data-action="close">Cancelar</button>
     </div>`;
 }
@@ -1372,7 +1450,7 @@ function sheetPortal(sh) {
   const lostStop = (x) => !x.done && !located(x) && !!x.address;
   const reload = sh.untrusted ? 0 : stops.filter((it) => store.route(date).stops.some((x) => clientKey(x.name) === clientKey(it.name) && (portalStale(x, it) || lostStop(x)))).length;
   return `<h2 id="sheet-title">${sh.untrusted ? 'Ruta recibida' : 'Ruta del portal'}</h2>
-    <div class="small muted" style="margin:-6px 0 12px">${esc(dayName(date).long)} · ${stops.length === 1 ? '1 parada' : `${stops.length} paradas`}${fresh.length < stops.length ? ` · ${stops.length - fresh.length} ya estaban en la ruta` : ''}</div>
+    <div class="small muted" style="margin:-6px 0 12px">${esc(dayName(date).long)} · ${plural(stops.length, 'parada', 'paradas')}${fresh.length < stops.length ? ` · ${plural(stops.length - fresh.length, 'ya estaba', 'ya estaban')} en la ruta` : ''}</div>
     ${untrustedNotice(sh)}
     <ul class="parsed">${stops.map((it) => {
       const mem = store.findClient(it.name);
@@ -1381,11 +1459,13 @@ function sheetPortal(sh) {
         <div class="muted small">${esc(it.address)}</div>
         <div class="chips" style="margin-top:6px">${it.closed ? '<span class="chip late">Ese día cierra</span>' : ''}${loadChip(it)}${mem?.windowsConfirmed ? `${windowsChips(mem.windows)}<span class="chip mem">Horario confirmado</span>` : `${windowsChips(it.windows.length ? it.windows : mem?.windows)}${oddHours(it.windows) ? '<span class="chip late">Horario raro</span>' : ''}`}</div></li>`;
     }).join('')}</ul>
-    <div class="foot">
+    <div class="save-bar">
       ${sh.busy ? `<button class="btn gold big block" disabled><span class="spin"></span>${esc(sh.busy)}</button>`
         : fresh.length ? `<button class="btn gold big block" data-action="paste-add">${fresh.length === 1 ? 'Añadir 1 parada' : `Añadir ${fresh.length} paradas`} · ${esc(dayName(date).rel)}</button>`
         : reload ? `<button class="btn gold big block" data-action="paste-add">Poner al día ${plural(reload, 'parada', 'paradas')}</button>`
         : '<button class="btn gold big block" data-action="close">Ya las tienes todas</button>'}
+    </div>
+    <div class="foot">
       <button class="btn ghost block" data-action="close">Cancelar</button>
     </div>`;
 }
@@ -1393,12 +1473,14 @@ function sheetPortal(sh) {
 function sheetDepot(sh) {
   return `<h2 id="sheet-title">Punto de salida</h2>
     <label class="field"><span>Dirección del almacén</span>
-      <span class="input-row"><input class="input" id="f-address" value="${esc(sh.draft.address || '')}" placeholder="Calle, número, población">
+      <span class="input-row"><input class="input" id="f-address" value="${esc(sh.draft.address || '')}" placeholder="Calle, número, población" enterkeyhint="search">
       <button class="btn line" data-action="search-address" aria-label="Buscar dirección">${I.search}</button></span>
     </label>
     ${candidatesHtml(sh)}
-    <div class="foot">
+    <div class="save-bar">
       <button class="btn gold big block" data-action="save-depot" ${located(sh.draft) ? '' : 'disabled'}>Guardar</button>
+    </div>
+    <div class="foot">
       <button class="btn ghost block" data-action="reset-depot">Volver a Comercial Escolà</button>
       <button class="btn ghost block" data-action="close">Cancelar</button>
     </div>`;
@@ -1535,7 +1617,7 @@ async function saveStop() {
   if (located(d)) d.needsCheck = false;
   else if (d.address) {
     // Guardar sin pasar por "buscar": tomo el primer resultado y lo marco para revisar.
-    sh.saving = true;
+    sh.saving = true; renderSheet();
     try {
       const [hit] = await geocode(d.address);
       // Un resultado dudoso (otra población u otra calle) no se usa: desviaría la ruta sin que te dieras cuenta.
@@ -1543,6 +1625,8 @@ async function saveStop() {
     } catch { /* se queda sin ubicar */ }
     sh.saving = false;
     if (ui.sheet !== sh) return false;
+    syncDraft();
+    renderSheet();
   }
   const fields = stopFields(d);
   const lostEntry = !!d.entry && !fields.entry;
@@ -2263,12 +2347,17 @@ function registerServiceWorker() {
   });
 })();
 
+// «He aparcado» se convierte en «Siguiente» en el mismo sitio: sin esta espera, un doble toque daba la
+// parada por entregada.
+const ROUTE_ACTION_GUARD_MS = 700;
+const GUARDED_ROUTE_ACTIONS = new Set(['parked', 'next', 'start-route']);
+let lastRouteAction = -Infinity;
+
 document.addEventListener('click', (e) => {
   if (e.target.id === 'share-text') e.target.setSelectionRange(0, e.target.value.length);
   if (e.target.closest('[data-toast-action]')) {
     const fn = toast._action;
-    $('#toast').classList.remove('show');
-    toast._action = null;
+    hideToast();
     fn?.();
     return;
   }
@@ -2276,6 +2365,11 @@ document.addEventListener('click', (e) => {
   if (el && actions[el.dataset.action]) {
     if (!el.dataset.keepDefault) e.preventDefault();
     if (ui.busy && BLOCKED_WHILE_BUSY.has(el.dataset.action)) return;
+    if (GUARDED_ROUTE_ACTIONS.has(el.dataset.action)) {
+      const now = performance.now();
+      if (now - lastRouteAction < ROUTE_ACTION_GUARD_MS) return;
+      lastRouteAction = now;
+    }
     actions[el.dataset.action](el);
     return;
   }
@@ -2320,8 +2414,11 @@ document.addEventListener('input', (e) => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !$('#ask').hidden) return; // la pregunta se cierra con sus botones
-  if (e.key === 'Escape' && ui.sheet) requestCloseSheet();
+  if (e.key === 'Escape' && (!$('#ask').hidden || ui.sheet)) {
+    e.preventDefault();
+    if (!$('#ask').hidden) { $('[data-ask="0"]', $('#ask')).click(); return; }
+    if (ui.sheet) requestCloseSheet();
+  }
   if (e.key === 'Enter' && e.target.id === 'f-address') { e.preventDefault(); searchAddress(); }
 });
 
