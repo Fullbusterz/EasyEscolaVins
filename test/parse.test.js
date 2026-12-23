@@ -104,3 +104,28 @@ Bar Sol
 Rambla Marina 300, L'Hospitalet`);
   assert.deepEqual(s, { name: 'Restaurant Can Pep', address: 'Av. de Barcelona 45, Sant Joan Despí', windows: [[600, 780]], phone: '600 11 22 33' });
 });
+
+test('un horario o un teléfono suelto va con su parada, no crea una sin nombre', () => {
+  const paco = { name: 'Vinos Paco', address: 'C/ Major 12', windows: [], phone: '' };
+  const placa = { name: 'Bar La Plaça', address: 'Plaça de la Vila 3', windows: [], phone: '' };
+  const P = 'Vinos Paco - C/ Major 12', B = 'Bar La Plaça | Plaça de la Vila 3';
+  assert.deepEqual(parseList(`${P}\n9:00-11:30\n${B}`), [{ ...paco, windows: [[540, 690]] }, placa]);
+  assert.deepEqual(parseList(`${P}\n10:00-13:00 y 16:00-19:00`), [{ ...paco, windows: [[600, 780], [960, 1140]] }]);
+  assert.deepEqual(parseList(`${P} - 10:00-13:00 y 16:00-19:00`), [{ ...paco, windows: [[600, 780], [960, 1140]] }]);
+  assert.deepEqual(parseList(`${P}\n9-13`), [{ ...paco, windows: [[540, 780]] }]);
+  assert.deepEqual(parseList(`${P}\n9 - 11:30`), [{ ...paco, windows: [[540, 690]] }]);
+  assert.deepEqual(parseList(`${P}\n934 123 456\n${B}`), [{ ...paco, phone: '934 123 456' }, placa]);
+  assert.deepEqual(parseList(`${P}\n---\n${B}`), [paco, placa]);
+  assert.deepEqual(parseList('Vinos Paco\nC/ Major 12\n\n9:00-11:30\n\nBar La Plaça\nPlaça de la Vila 3'), [{ ...paco, windows: [[540, 690]] }, placa]);
+});
+
+test('si la lista empieza por el horario, cada uno va con la parada de debajo', () => {
+  const l = parseList('9:00-11:30\nVinos Paco - C/ Major 12\n12:00-13:00\nBar La Plaça | Plaça de la Vila 3');
+  assert.deepEqual(l.map((s) => [s.name, s.windows]), [['Vinos Paco', [[540, 690]]], ['Bar La Plaça', [[720, 780]]]]);
+  assert.deepEqual(parseList('9:00-11:30'), []);
+});
+
+test('los nombres con números o de una letra siguen siendo paradas', () => {
+  assert.deepEqual(parseList('Y\nBar 9-13\nCeller 1898').map((s) => s.name), ['Y', 'Bar 9-13', 'Celler 1898']);
+  assert.deepEqual(parseList('1 - Bar Sol\n2 - Bar Lluna').map((s) => s.name), ['Bar Sol', 'Bar Lluna']);
+});

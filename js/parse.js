@@ -106,10 +106,21 @@ export function looksLikeAddress(s) {
   return addressScore(s) >= 2;
 }
 
+// Lo que queda entre dos franjas al quitarlas ("10:00-13:00 y 16:00-19:00"): no es un nombre ni una dirección.
+const JOINER_RE = /^(?:[\s,;.\/&+–—-]|\b(?:y|i|e|h|hs|horas|hores)\b)*$/i;
+
+// Una línea que solo lleva horas ("9-13", "9 - 11:30"): ahí un "9-13" a secas no puede ser un portal.
+function onlyHours(line) {
+  let s = line;
+  for (const r of rangeMatches(line, true).reverse()) s = s.slice(0, r.index) + s.slice(r.index + r.length);
+  return s !== line && JOINER_RE.test(s);
+}
+
 const isPhone = (s) => PHONE_RE.test(s.trim()) && s.replace(/\D/g, '').length >= 9;
 
 // Cada parada: { name, address, windows, phone }. Bloques separados por línea en blanco = una parada
-// por bloque (cada línea, un dato); si no hay líneas en blanco, una parada por línea.
+// por bloque (cada línea, un dato); si no hay líneas en blanco, una parada por línea. Un horario o un
+// teléfono suelto no es una parada: va con la de encima, o con la de debajo si la lista empieza así.
 export function parseList(text) {
   const raw = String(text || '').replace(/\r/g, '');
   const bullet = /^\s*(?:[•·*▪►-]\s+|\d{1,3}\s*(?:[.)]\s*-?|-)\s+)/;
@@ -118,12 +129,16 @@ export function parseList(text) {
     ? raw.split(/\n\s*\n/).map((b) => b.split('\n').map((l) => l.trim()).filter(Boolean))
     : raw.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => [l]);
 
-  return blocks.filter((b) => b.length).map((lines) => {
+  const entries = blocks.filter((b) => b.length).map((lines) => {
+    if (lines.every(onlyHours)) return { name: '', address: '', windows: mergeWindows(lines.flatMap((l) => parseWindows(l, { loose: true }))), phone: '' };
     lines = lines.map((l, i) => (i === 0 ? l.replace(bullet, '') : l));
-    const windows = mergeWindows(lines.flatMap(parseWindows));
+    const windows = mergeWindows(lines.flatMap((l) => parseWindows(l)));
     // Primero se separan las columnas y luego se quitan los horarios de cada una.
     let parts = (blockMode ? lines : lines[0].split(/\t|\s\|\s|;|\s[-–—]\s/))
-      .map((p) => stripWindows(p).replace(/^[\s\-–—|,;]+|[\s\-–—|,;]+$/g, '').trim())
+      .map((p) => {
+        const rest = stripWindows(p);
+        return rest !== p.trim() && JOINER_RE.test(rest) ? '' : rest.replace(/^[\s\-–—|,;]+|[\s\-–—|,;]+$/g, '').trim();
+      })
       .filter(Boolean);
     let phone = '';
     parts = parts.filter((p) => (isPhone(p) ? ((phone = phone || p.replace(/^[^\d+]+/, '').trim()), false) : true));
@@ -143,10 +158,21 @@ export function parseList(text) {
       while (k < parts.length && /^\d{5}\b/.test(parts[k])) k++;
       address = parts.slice(0, k).join(', ');
       name = parts.slice(k).join(' - ');
-    } else {
+    } else if (parts.length) {
       name = parts[0];
       address = parts.slice(1).join(', ');
     }
     return { name: name || address, address, windows, phone };
   });
+
+  const stops = entries.filter((e) => e.name);
+  const headed = !!entries.length && !entries[0].name && (entries[0].windows.length > 0 || !!entries[0].phone);
+  entries.forEach((e, i) => {
+    if (e.name) return;
+    const owner = headed ? entries.slice(i).find((x) => x.name) : entries.slice(0, i).reverse().find((x) => x.name);
+    if (!owner) return;
+    owner.windows = mergeWindows([...owner.windows, ...e.windows]);
+    owner.phone = owner.phone || e.phone;
+  });
+  return stops;
 }
