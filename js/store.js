@@ -242,6 +242,18 @@ export function route(date) {
   return state.routes[date];
 }
 
+// Posición desde 1, dentro de los ids que se están mostrando. Solo fija el orden si hay un cambio.
+export function reorder(r, order, id, newPos) {
+  if (!Number.isFinite(newPos)) return false;
+  const from = order.indexOf(id), to = Math.max(0, Math.min(order.length - 1, Math.trunc(newPos) - 1));
+  if (from < 0 || from === to) return false;
+  const next = [...order];
+  next.splice(from, 1);
+  next.splice(to, 0, id);
+  r.manual = next;
+  return true;
+}
+
 export function hasRoute(date) {
   return !!state.routes[date]?.stops?.length;
 }

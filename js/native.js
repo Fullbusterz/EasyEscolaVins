@@ -24,17 +24,17 @@ export function tap() {
 
 /**
  * Compartir un archivo (copias de seguridad, configuración) con la hoja de compartir del iPhone.
- * Devuelve true si se ha compartido, false si se ha cancelado y null si no se puede así (en la web).
+ * Devuelve true si se ha compartido, false si se ha cancelado y null si hay que usar otra vía.
  */
 export async function shareFileNative(text, name, title) {
-  const fs = plugin('Filesystem'), share = plugin('Share');
-  if (!fs || !share) return null;
-  const { uri } = await fs.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
   try {
+    const fs = plugin('Filesystem'), share = plugin('Share');
+    if (!fs || !share) return null;
+    const { uri } = await fs.writeFile({ path: name, data: text, directory: 'CACHE', encoding: 'utf8' });
     await share.share({ title, files: [uri] });
     return true;
-  } catch {
-    return false; // cancelado
+  } catch (e) {
+    return /cancel|abort/i.test(`${e?.name || ''} ${e?.message || ''}`) ? false : null;
   }
 }
 

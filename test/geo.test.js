@@ -10,6 +10,24 @@ test('al buscar, lo del local tras el número se quita (el buscador quiere el po
   assert.match(normalizeAddress('GRANADA DEL PENEDES, 19-21, BARCELONA'), /19-21/);
 });
 
+test('el piso ordinal compacto se quita sin perder el portal', () => {
+  assert.equal(normalizeAddress('calle Barcelona 93 1°4a'), 'Carrer Barcelona 93');
+  assert.equal(normalizeAddress('calle Barcelona 93 1º 2ª'), 'Carrer Barcelona 93');
+  assert.equal(normalizeAddress('calle Barcelona 93 3º2ª'), 'Carrer Barcelona 93');
+  assert.equal(normalizeAddress('calle Barcelona 93 2°'), 'Carrer Barcelona 93');
+  assert.equal(normalizeAddress('Avinguda Diagonal 268 bis 4º1ª'), 'Avinguda Diagonal 268 bis');
+  assert.equal(normalizeAddress('Carrer Major 2'), 'Carrer Major 2');
+  assert.equal(normalizeAddress('Carrer Barcelona 93-95'), 'Carrer Barcelona 93-95');
+});
+
+test('el piso ordinal no consume la población ni números sin marca de piso', () => {
+  assert.equal(normalizeAddress('calle Barcelona 93 1ª puerta 4, Barcelona'), 'Carrer Barcelona 93, Barcelona');
+  assert.equal(normalizeAddress('Carrer Barcelona, 93 1º 2ª, Barcelona'), 'Carrer Barcelona, 93, Barcelona');
+  assert.equal(normalizeAddress('Carrer Major 93 4'), 'Carrer Major 93 4');
+  assert.equal(normalizeAddress('Carrer Major 2º'), 'Carrer Major 2º');
+  assert.equal(normalizeAddress('Carrer del 1º de Maig 93'), 'Carrer del 1º de Maig 93');
+});
+
 test('el local, los bajos o el distrito en un trozo aparte (tras una coma) tampoco se buscan', () => {
   assert.equal(normalizeAddress('CARRER SERRA, 12, LOCAL IZQUIERDA, BARCELONA'), 'CARRER SERRA, 12, Barcelona');
   assert.equal(normalizeAddress('VIA AUGUSTA 40, BAJOS, BARCELONA'), 'VIA AUGUSTA 40, Barcelona');

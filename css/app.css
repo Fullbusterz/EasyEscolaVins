@@ -31,7 +31,7 @@
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
-html, body { margin: 0; }
+html, body { margin: 0; max-width: 100%; overflow-x: hidden; overscroll-behavior: none; }
 /* El tamaño de la letra lo pone app.js (textsize.js): el del iPhone (Tamaño del texto) por el que se elija en la app. */
 html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; background: var(--bg); }
 body {
@@ -44,7 +44,7 @@ body {
   padding-bottom: calc(var(--tabs-h) + 1rem);
   -webkit-font-smoothing: antialiased;
   /* Como una app: sin rebote que enseñe el fondo, sin menús de copiar al dejar el dedo en un botón. */
-  overscroll-behavior-y: none;
+  touch-action: pan-y;
   -webkit-user-select: none; user-select: none;
   -webkit-touch-callout: none;
 }
@@ -428,6 +428,7 @@ body.map-open { overflow: hidden; }
 .leaflet-popup-content .muted { color: #666; }
 .pop-actions { margin-top: 0.5rem; }
 .pop-actions .linkbtn { color: #8a5a00; }
+.pop-actions select { max-width: 100%; min-height: 2.75rem; margin-left: 0.5rem; font-size: 1rem; color-scheme: light; }
 
 /* Pedido grande (+70 botellas o +30 cajas) */
 .chip.big { background: var(--gold); color: var(--gold-ink); font-weight: 700; white-space: normal; }
@@ -448,7 +449,10 @@ body.map-open { overflow: hidden; }
 /* Cambiar el orden a mano */
 .head-btns { display: flex; gap: 0.5rem; flex-wrap: wrap; justify-content: flex-end; }
 .reorder { list-style: none; padding: 0; margin: 0 0 0.875rem; display: grid; gap: 0.5rem; }
-.reorder li { display: grid; grid-template-columns: 1.875rem minmax(0, 1fr) 2.75rem 2.75rem; gap: 0.5rem; align-items: center; background: var(--surface-2); border-radius: 12px; padding: 0.5rem 0.5rem 0.5rem 0.625rem; }
+.reorder li { display: grid; grid-template-columns: 1.5rem 1.875rem minmax(0, 1fr) 2.75rem 2.75rem; gap: 0.5rem; align-items: center; background: var(--surface-2); border-radius: 12px; padding: 0.5rem 0.5rem 0.5rem 0.625rem; }
+.reorder-handle { display: grid; place-items: center; align-self: stretch; min-height: 2.75rem; font-size: 1.5rem; color: var(--muted); cursor: grab; touch-action: none; }
+.reorder li.dragging { outline: 2px solid var(--gold); }
+.reorder li.dragging .reorder-handle { cursor: grabbing; }
 .reorder .num { width: 1.875rem; height: 1.875rem; border-radius: 50%; display: grid; place-items: center; font: 600 1rem/1 var(--serif); color: var(--gold-2); border: 1px solid var(--line); }
 .reorder b { display: block; font-weight: 600; font-size: 0.9375rem; overflow-wrap: anywhere; }
 .reorder .ellipsis { display: block; }
@@ -502,7 +506,7 @@ html.big .win-row .sep, html.huge .win-row .sep { display: none; }
 html.big .win-row input[data-end="1"], html.huge .win-row input[data-end="1"] { grid-column: 1; }
 html.big .toast, html.huge .toast { flex-wrap: wrap; }
 html.big .section-head, html.huge .section-head { flex-wrap: wrap; }
-html.big .reorder li, html.huge .reorder li { grid-template-columns: minmax(0, 1fr) 2.75rem 2.75rem; }
+html.big .reorder li, html.huge .reorder li { grid-template-columns: 1.5rem minmax(0, 1fr) 2.75rem 2.75rem; }
 html.big .reorder .num, html.huge .reorder .num { display: none; }
 html.big .enroute, html.huge .enroute { flex-wrap: wrap; }
 html.big .update, html.huge .update { flex-wrap: wrap; }

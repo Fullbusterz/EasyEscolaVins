@@ -65,6 +65,8 @@ const LOCAL_WORDS = String.raw`(?:local|loc\.|bajos|baixos|bjos?\.?|bxs\.?|tiend
 const LOCAL_PART = new RegExp(String.raw`^\s*${LOCAL_WORDS}(?![\p{L}])`, 'iu');
 // También entre guiones o paréntesis: «14 -NAVE CAN CASTELLS-», «7 (LOCAL 2)».
 const LOCAL_TAIL = new RegExp(String.raw`(\b\d+\s*[a-z]?)(?:\s+|\s*[-–(]\s*)${LOCAL_WORDS}(?![\p{L}]).*$`, 'iu');
+// «93 1°4a», «268 bis 4º1ª»: el ordinal es el piso, pero el portal (con bis/ter) se conserva.
+const ORDINAL_TAIL = /(\b\d+(?:-\d+)?[a-z]?(?:\s+(?:bis|ter)\b)?)\s+\d+[ºª°].*$/i;
 // «C.C.GRAN VIA- GRAN VIA, 75» o «CENTRO COMERCIAL X, CALLE…»: el nombre del centro comercial delante de la calle.
 const MALL = /^\s*(?:c\.\s?c\.?|c\.c\b|centro comercial|centre comercial)\s*[^,-]*(?:-\s*|,\s*(?=[^,]*,))/i;
 // «268 BIS», «12 TER», «5 DUP»: el bis es parte del portal, no de la calle, y el callejero casi nunca lo tiene.
@@ -85,10 +87,12 @@ export function normalizeAddress(q) {
   // en el callejero: «Rambla dels Caputxins 31» no la encuentra nadie; «La Rambla 31» sí.
   s = s.replace(/^\s*(?:la\s+)?rambla\s+(?:de\s+les\s+|de\s+la\s+|dels?\s+|de\s+)?(?:canaletes|estudis|sant\s+josep|caputxins|santa\s+m[oò]nica|flors)\b/i, 'La Rambla');
   s = s.replace(/ de las /gi, ' de les ').replace(/ de los /gi, ' dels ').replace(/\bn[ºo°]\.?\s*/gi, '');
-  s = s.replace(PORTAL_SUFFIX, '$1');
   // Lo que va tras el número es del local ("75 LOCAL 2", "12 BAJOS", "3 PISO 2"): los buscadores no lo
   // entienden y no devuelven nada. Se busca el portal.
-  const parts = s.split(',').map((p) => p.replace(LOCAL_TAIL, '$1').trimEnd())
+  const parts = s.split(',').map((p) => {
+    const portal = p.replace(ORDINAL_TAIL, '$1');
+    return (portal === p ? p.replace(PORTAL_SUFFIX, '$1') : portal).replace(LOCAL_TAIL, '$1').trimEnd();
+  })
     // Lo mismo en un trozo aparte ("25, LOCAL IZQUIERDA", "54, BAJOS") y el distrito metido en medio
     // ("31, CIUTAT VELLA, BARCELONA"): con eso el buscador no encuentra nada o da el número de enfrente.
     .filter((p, i, all) => i === 0 || i === all.length - 1 || !(LOCAL_PART.test(p) || DISTRICTS.has(fold(p).replace(/[^a-z]+/g, ' ').trim())));

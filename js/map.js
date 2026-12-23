@@ -41,7 +41,8 @@ const st = { api: null, data: null, map: null, layers: null, zones: null, mode: 
  * api.data(): { depot, returnToDepot, planned, current, unlocated, nav, zones,
  *   stops: [{id, name, label, lat, lon, windows, planWindows, service, done, leg, nav}] en orden,
  *   parking: [{key, ids, lat, lon, label, dum}] }
- * api.accept(ids, spot), api.remove(key): cambian la ruta y la recalculan (async). api.closed(): al cerrar.
+ * api.accept(ids, spot), api.remove(key), api.reorder(id, newPos): cambian la ruta y la recalculan (async).
+ * api.closed(): al cerrar.
  */
 export async function openMap(api) {
   st.api = api; st.mode = 'view'; st.selected = []; st.spot = null; st.rejected = [];
@@ -57,6 +58,12 @@ export async function openMap(api) {
       <div id="map"></div><div class="map-panel" id="map-panel" aria-live="polite"></div>`;
     document.body.append(root);
     root.addEventListener('click', onClick);
+    root.addEventListener('change', (e) => {
+      const el = e.target.closest('[data-reorder-id]');
+      if (!el || st.mode !== 'view' || st.busy) return;
+      st.map.closePopup();
+      run('Recalculando la ruta…', () => st.api.reorder(el.dataset.reorderId, Number(el.value)));
+    });
   }
   root.hidden = false;
   document.body.classList.add('map-open');
@@ -64,7 +71,9 @@ export async function openMap(api) {
   let L;
   try { L = await loadLeaflet(); } catch (e) { return panel(`<div class="notice warn">${esc(e.message)}. Comprueba la conexión.</div>`); }
   if (!st.map) {
-    st.map = L.map('map', { zoomControl: false, preferCanvas: true });
+    st.map = L.map('map', { zoomControl: false, preferCanvas: true,
+      zoomSnap: 0.25, zoomDelta: 0.5, wheelPxPerZoomLevel: 120,
+      fadeAnimation: true, zoomAnimation: true, markerZoomAnimation: true, tapTolerance: 15 });
     L.tileLayer(TILES, { maxZoom: 19, attribution: ATTR }).addTo(st.map);
     L.control.zoom({ position: 'topright' }).addTo(st.map);
     st.map.attributionControl.setPrefix('<a href="https://leafletjs.com" target="_blank" rel="noopener">Leaflet</a>');
@@ -176,9 +185,12 @@ function onStop(s, marker) {
   if (st.mode === 'spot') return;
   const leg = s.leg;
   const win = s.windows?.length ? s.windows.map(([a, b]) => `${fmt(a)}–${fmt(b)}`).join(', ') : 'cualquier hora';
+  const order = st.data.stops.map((x, i) => `<option value="${i + 1}"${x.id === s.id ? ' selected' : ''}>${i + 1}</option>`).join('');
   marker.bindPopup(`<b>${esc(s.name)}</b><br><span class="muted">${esc(s.label || '')}</span><br>
     ${s.entry != null ? `<b>Se entra por aquí</b>${s.entry ? `: ${esc(s.entry)}` : ''}<br>` : ''}
     ${leg ? `Llegada ${fmt(leg.arrive)} · ` : ''}Horario ${esc(win)}${parkOf(s.id) ? '<br>A pie desde el aparcamiento' : ''}
+    <div class="pop-actions"><label for="map-stop-order">Posición en la ruta</label>
+      <select id="map-stop-order" data-reorder-id="${esc(s.id)}">${order}</select></div>
     ${s.done ? '' : `<div class="pop-actions"><a href="${esc(s.nav)}" target="_blank" rel="noopener">Abrir en ${st.data.nav === 'gmaps' ? 'Maps' : 'Waze'}</a></div>`}`).openPopup();
 }
 

@@ -14,7 +14,7 @@ import { parsePortal, readPortalHash, bridgeUrl, portalReaderBody } from './port
 import * as store from './store.js';
 import { watchTextSize, watchBars } from './textsize.js';
 
-export const VERSION = '1.20.2';
+export const VERSION = '1.21.0';
 
 // ---------- Utilidades ----------
 
@@ -246,6 +246,14 @@ function mapApi() {
       r.parking = (r.parking || []).filter((p) => groupKey(p.ids) !== key);
       store.save();
       if (r.status === 'active') await replanActive('Aparcamiento quitado'); else await optimize();
+    },
+    async reorder(id, newPos) {
+      if (ui.busy) return;
+      const r = currentRoute();
+      const order = this.data().stops.map((x) => x.id);
+      if (!store.reorder(r, order, id, newPos)) return;
+      store.save();
+      if (r.status === 'active') await replanActive('Orden cambiado'); else await optimize();
     },
     closed() { render(); },
   };
@@ -583,8 +591,9 @@ function sheetReorder(sh) {
   const last = list.length - 1;
   const first = r.status === 'active' ? r.stops.filter((x) => x.done).length + 1 : 1;
   return `<h2 id="sheet-title">Cambiar el orden</h2>
-    <div class="small muted" style="margin:-6px 0 12px">Sube o baja las paradas. Al guardar calculo las horas con tu orden y te aviso si alguien queda fuera de su horario.${r.status === 'active' ? ' La primera de la lista es la siguiente a la que vas.' : ''}</div>
-    <ol class="reorder">${list.map((x, i) => `<li>
+    <div class="small muted" style="margin:-6px 0 12px">Arrastra desde ⠿ o sube y baja con las flechas. Al guardar calculo las horas con tu orden y te aviso si alguien queda fuera de su horario.${r.status === 'active' ? ' La primera de la lista es la siguiente a la que vas.' : ''}</div>
+    <ol class="reorder">${list.map((x, i) => `<li data-id="${esc(x.id)}">
+      <span class="reorder-handle" aria-hidden="true">⠿</span>
       <span class="num" aria-hidden="true">${first + i}</span>
       <span class="grow"><b>${esc(x.name || x.address)}</b><span class="tiny faint ellipsis">${esc(x.label || x.address || '')}</span></span>
       <button class="iconbtn" data-action="reorder-move" data-id="${esc(x.id)}" data-d="-1" aria-label="Subir ${esc(x.name || '')}" ${i === 0 ? 'disabled' : ''}>${I.up}</button>
@@ -595,6 +604,43 @@ function sheetReorder(sh) {
       ${r.manual ? '<button class="btn line block" data-action="order-auto">Volver al orden óptimo</button>' : ''}
       <button class="btn ghost block" data-action="close">Cancelar</button>
     </div>`;
+}
+
+function bindReorderDrag(list, sh) {
+  const first = Number($('.num', list).textContent);
+  let drag = null;
+  list.addEventListener('pointerdown', (e) => {
+    const handle = e.target.closest('.reorder-handle');
+    if (!handle || drag || !e.isPrimary || e.button !== 0 || ui.busy) return;
+    e.preventDefault();
+    list.setPointerCapture(e.pointerId);
+    drag = { pointer: e.pointerId, row: handle.closest('li'), y: e.clientY, moved: false };
+    drag.row.classList.add('dragging');
+  });
+  list.addEventListener('pointermove', (e) => {
+    if (!drag || drag.pointer !== e.pointerId || ui.sheet !== sh) return;
+    if (!drag.moved && Math.abs(e.clientY - drag.y) < 4) return;
+    drag.moved = true;
+    const rows = [...list.children].filter((row) => row !== drag.row);
+    const next = rows.find((row) => { const b = row.getBoundingClientRect(); return e.clientY < b.top + b.height / 2; });
+    list.insertBefore(drag.row, next || null);
+    [...list.children].forEach((row, i) => { $('.num', row).textContent = first + i; });
+    const sheet = list.closest('.sheet'), b = sheet.getBoundingClientRect();
+    if (e.clientY < b.top + 60) sheet.scrollTop -= 16;
+    else if (e.clientY > b.bottom - 60) sheet.scrollTop += 16;
+  });
+  const finish = (e) => {
+    if (!drag || drag.pointer !== e.pointerId) return;
+    const moved = drag.moved;
+    drag = null;
+    if (list.hasPointerCapture(e.pointerId)) list.releasePointerCapture(e.pointerId);
+    if (ui.sheet !== sh) return;
+    if (e.type === 'pointerup' && moved) sh.order = [...list.children].map((row) => row.dataset.id);
+    renderSheet();
+  };
+  list.addEventListener('pointerup', finish);
+  list.addEventListener('pointercancel', finish);
+  list.addEventListener('lostpointercapture', finish);
 }
 
 function enRouteBar(r) {
@@ -1009,6 +1055,7 @@ function renderSettings() {
     <div class="actions2" style="margin:10px 0 0">
       <button class="btn ghost" data-action="export">Pasar clientes</button>
       <label class="btn ghost" style="cursor:pointer">Importar<input type="file" id="import-file" accept="application/json,.json" hidden></label>
+      <button class="btn ghost" style="grid-column:1 / -1" data-action="paste-config">Pegar configuración</button>
     </div>
     <div class="hint" style="margin:10px 0 0">Al importar no se borra nada: se suma a lo que ya hay.</div>
     <div class="tiny ${ui.persisted || isNative ? 'faint' : 'warn-ink'}" style="margin-top:12px">${ui.persisted || isNative ? 'Datos protegidos: el móvil no los borrará aunque le falte espacio.' : 'El móvil podría borrar los datos si se queda sin espacio: haz una copia de vez en cuando.'}</div>
@@ -1059,6 +1106,10 @@ function openSheet(sheet) {
   renderSheet();
   background().forEach((el) => el && (el.inert = true));
   $('.sheet')?.focus();
+  if (sheet.kind === 'share') {
+    const el = $('#share-text');
+    el.focus(); el.setSelectionRange(0, el.value.length);
+  }
 }
 
 function closeSheet() {
@@ -1117,12 +1168,15 @@ function renderSheet() {
   let body = '';
   if (sh.kind === 'stop') body = sheetStop(sh);
   else if (sh.kind === 'paste') body = sheetPaste(sh);
+  else if (sh.kind === 'share') body = sheetShare(sh);
+  else if (sh.kind === 'pasteConfig') body = sheetPasteConfig(sh);
   else if (sh.kind === 'depot') body = sheetDepot(sh);
   else if (sh.kind === 'reorder') body = sheetReorder(sh);
   else if (sh.kind === 'told') body = sheetTold(sh);
   else if (sh.kind === 'bring') body = sheetBring();
   wrap.innerHTML = `<div class="sheet" role="dialog" aria-modal="true" aria-labelledby="sheet-title" tabindex="-1"><div class="grab" aria-hidden="true"></div><button class="iconbtn sheet-x" data-action="close" aria-label="Cerrar">${I.x}</button>${body}</div>`;
   $('.sheet', wrap).scrollTop = scroll;
+  if (sh.kind === 'reorder') bindReorderDrag($('.reorder', wrap), sh);
 }
 
 function candidatesHtml(sh) {
@@ -1265,6 +1319,27 @@ function serviceHint(sh) {
 
 // Lo que llegó por un enlace o compartido (no de la APK con su código): puede mandarlo cualquiera.
 const untrustedNotice = (sh) => (sh.untrusted ? `<div class="notice warn">${I.warn}<div>Esto ha llegado por un enlace o compartido, no desde tu app del portal. Añádelo solo si lo has mandado tú. No cambiará la dirección ni el teléfono de los clientes que ya tienes guardados.</div></div>` : '');
+
+function sheetShare(sh) {
+  return `<h2 id="sheet-title">${esc(sh.title)}</h2>
+    <div class="small muted" style="margin:-6px 0 12px" id="share-help">Copia este texto y pásaselo a tu compañero por WhatsApp o mensaje. Él lo pega en Ajustes → Importar → «Pegar configuración».</div>
+    <label class="field"><textarea class="input" id="share-text" readonly spellcheck="false" aria-label="Texto para compartir" aria-describedby="share-help">${esc(sh.text)}</textarea></label>
+    <div class="foot">
+      <button class="btn gold big block" data-action="copy-share">Copiar</button>
+      <button class="btn ghost block" data-action="close">Cerrar</button>
+    </div>`;
+}
+
+function sheetPasteConfig(sh) {
+  return `<h2 id="sheet-title">Pegar configuración</h2>
+    <div class="small muted" style="margin:-6px 0 12px" id="paste-config-help">Pega aquí el texto que te ha pasado tu compañero.</div>
+    <label class="field"><textarea class="input" id="f-paste-config" spellcheck="false" aria-label="Configuración de un compañero" aria-describedby="paste-config-help">${esc(sh.text || '')}</textarea></label>
+    <div class="actions2" style="margin:-4px 0 12px"><button class="btn line" data-action="paste-config-clip">${I.paste}Pegar lo copiado</button></div>
+    <div class="foot">
+      <button class="btn gold big block" data-action="paste-config-do">Importar</button>
+      <button class="btn ghost block" data-action="close">Cancelar</button>
+    </div>`;
+}
 
 function sheetPaste(sh) {
   if (sh.portal) return sheetPortal(sh);
@@ -1893,6 +1968,34 @@ const actions = {
   'reset-depot': () => { store.setSettings({ depot: store.DEFAULT_DEPOT }); closeSheet(); render(); toast('Salida: Comercial Escolà'); },
   export: () => exportClients(),
   'export-config': () => exportConfig(),
+  'paste-config': () => openSheet({ kind: 'pasteConfig', text: '' }),
+  'paste-config-clip': async () => {
+    const sh = ui.sheet;
+    if (sh?.kind !== 'pasteConfig') return;
+    let text = '';
+    try { text = await navigator.clipboard.readText(); }
+    catch { $('#f-paste-config')?.focus(); return toast('Mantén el dedo en el cuadro y elige «Pegar»', 4000); }
+    if (ui.sheet !== sh) return;
+    if (!text.trim()) return toast('No hay nada copiado');
+    sh.text = text;
+    renderSheet();
+  },
+  'paste-config-do': async () => {
+    const sh = ui.sheet;
+    if (sh?.kind !== 'pasteConfig') return;
+    const text = $('#f-paste-config').value;
+    if (!text.trim()) return;
+    sh.text = text;
+    if (await importConfigText(text) && ui.sheet === sh) closeSheet();
+  },
+  'copy-share': async () => {
+    const sh = ui.sheet;
+    if (sh?.kind !== 'share') return;
+    const el = $('#share-text');
+    if (el) { el.focus(); el.setSelectionRange(0, el.value.length); }
+    try { await navigator.clipboard.writeText(sh.text); toast('Copiado ✓'); }
+    catch { toast('Mantén el dedo sobre el texto y elige «Copiar»', 5000); }
+  },
   'copy-bridge': async () => {
     const el = $('#sheet #bridge-text') || $('#bridge-text');
     if (el) { el.focus(); el.setSelectionRange(0, el.value.length); }
@@ -2037,18 +2140,57 @@ async function testRoutes() {
   render();
 }
 
+function canDownload() {
+  return !(isIOS || /iP(hone|ad|od)/.test(navigator.platform)
+    || (navigator.userAgent.includes('Mac') && 'ontouchend' in document) || navigator.standalone === true);
+}
+
 async function shareFile(json, name, title) {
   // En la app de iPhone, con la hoja de compartir del sistema (Drive, WhatsApp, Archivos…).
-  const native = await shareFileNative(json, name, title).catch(() => false);
+  const native = await shareFileNative(json, name, title);
   if (native !== null) return native;
-  const file = new File([json], name, { type: 'application/json' });
-  if (navigator.canShare?.({ files: [file] })) return navigator.share({ files: [file], title }).then(() => true, () => false);
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(file);
-  a.download = name;
-  a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 2000);
-  return Promise.resolve(true);
+  try {
+    const file = new File([json], name, { type: 'application/json' });
+    try {
+      if (navigator.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file], title });
+        return true;
+      }
+    } catch (e) {
+      if (/cancel|abort/i.test(`${e?.name || ''} ${e?.message || ''}`)) return false;
+    }
+    if (canDownload()) {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(file);
+      a.download = name;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+      return true;
+    }
+  } catch { /* Si el navegador no puede compartir ni descargar, queda el texto. */ }
+  openSheet({ kind: 'share', text: json, title });
+  return true;
+}
+
+async function importConfigText(txt) {
+  try {
+    let applied = [];
+    const data = JSON.parse(txt);
+    if (data?.kind === 'config') {
+      const n = Object.keys(data.clients || {}).length;
+      const ok = await ask(`Configuración de un compañero: almacén, horario y ${plural(n, 'cliente', 'clientes')}. Sus claves no: pon las tuyas en Ajustes. ¿Aplicarla? No se borra nada tuyo.`, { ok: 'Aplicar' });
+      if (!ok) return false;
+      applied = store.applyConfig(data.settings);
+    }
+    const { added, updated, routes } = store.importClients(txt);
+    toast([applied.length ? `Listo: ${applied.join(', ')}` : '', `${plural(added, 'cliente nuevo', 'clientes nuevos')} · ${updated} actualizados`,
+      routes ? plural(routes, 'ruta recuperada', 'rutas recuperadas') : ''].filter(Boolean).join(' · '), 5000);
+    render();
+    return true;
+  } catch (err) {
+    toast(/grande/.test(err.message) ? 'El archivo es demasiado grande' : 'Ese archivo no es de la app Ruta');
+    return false;
+  }
 }
 
 function exportClients() {
@@ -2104,7 +2246,7 @@ function registerServiceWorker() {
   let y0 = null, dy = 0, sheet = null;
   document.addEventListener('touchstart', (e) => {
     sheet = e.target.closest?.('.sheet');
-    if (!sheet || sheet.scrollTop > 0 || e.target.closest('input, textarea, select')) { sheet = null; return; }
+    if (!sheet || sheet.scrollTop > 0 || e.target.closest('input, textarea, select, .reorder-handle')) { sheet = null; return; }
     y0 = e.touches[0].clientY; dy = 0;
   }, { passive: true });
   document.addEventListener('touchmove', (e) => {
@@ -2122,6 +2264,7 @@ function registerServiceWorker() {
 })();
 
 document.addEventListener('click', (e) => {
+  if (e.target.id === 'share-text') e.target.setSelectionRange(0, e.target.value.length);
   if (e.target.closest('[data-toast-action]')) {
     const fn = toast._action;
     $('#toast').classList.remove('show');
@@ -2158,29 +2301,15 @@ document.addEventListener('change', (e) => {
   if (t.id === 'set-tomtom') { store.setSettings({ tomtomKey: t.value.trim() }); render(); }
   if (t.id === 'set-ors') { store.setSettings({ orsKey: t.value.trim() }); render(); }
   if (t.id === 'import-file' && t.files[0]) {
-    t.files[0].text().then(async (txt) => {
+    t.files[0].text().then((txt) => {
       t.value = '';
-      try {
-        let applied = [];
-        const data = JSON.parse(txt);
-        if (data?.kind === 'config') {
-          const n = Object.keys(data.clients || {}).length;
-          const ok = await ask(`Configuración de un compañero: almacén, horario y ${plural(n, 'cliente', 'clientes')}. Sus claves no: pon las tuyas en Ajustes. ¿Aplicarla? No se borra nada tuyo.`, { ok: 'Aplicar' });
-          if (!ok) return;
-          applied = store.applyConfig(data.settings);
-        }
-        const { added, updated, routes } = store.importClients(txt);
-        toast([applied.length ? `Listo: ${applied.join(', ')}` : '', `${plural(added, 'cliente nuevo', 'clientes nuevos')} · ${updated} actualizados`,
-          routes ? plural(routes, 'ruta recuperada', 'rutas recuperadas') : ''].filter(Boolean).join(' · '), 5000);
-        render();
-      } catch (err) {
-        toast(/grande/.test(err.message) ? 'El archivo es demasiado grande' : 'Ese archivo no es de la app Ruta');
-      }
+      return importConfigText(txt);
     }).catch(() => { t.value = ''; toast('No se ha podido leer el archivo'); });
   }
 });
 
 document.addEventListener('input', (e) => {
+  if (e.target.id === 'f-paste-config' && ui.sheet?.kind === 'pasteConfig') ui.sheet.text = e.target.value;
   if (e.target.id === 'client-search') {
     ui.clientFilter = e.target.value;
     const pos = e.target.selectionStart;
