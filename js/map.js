@@ -138,6 +138,14 @@ function icon(cls, html, size = 30) {
   return window.L.divIcon({ className: `pin ${cls}`, html, iconSize: [size, size], iconAnchor: [size / 2, size / 2] });
 }
 
+// Al abrirse, el globo se aparta de los botones de zoom (le taparían la X) y nunca es más ancho que el mapa.
+function popupOptions() {
+  const map = st.map.getContainer(), gap = 8;
+  const right = map.getBoundingClientRect().right - map.querySelector('.leaflet-control-zoom').getBoundingClientRect().left + gap;
+  const frame = 2 * parseFloat(getComputedStyle(document.documentElement).fontSize) + 4; // márgenes y borde del globo
+  return { autoPanPaddingTopLeft: [gap, gap], autoPanPaddingBottomRight: [right, gap], maxWidth: Math.min(300, map.clientWidth - right - gap - frame) };
+}
+
 function draw(fit) {
   const L = window.L;
   const d = st.data = st.api.data();
@@ -163,11 +171,11 @@ function draw(fit) {
     const names = p.ids.map((id) => d.stops.find((x) => x.id === id)?.name).filter(Boolean);
     L.marker(ll(p), { icon: icon('park', 'P', 28), keyboard: false, title: 'Aparcamiento' }).addTo(st.layers)
       .bindPopup(`<b>${p.dum ? `Zona DUM · ${esc(p.label)}` : 'Aparcamiento'}</b><br>A pie: ${esc(names.join(', '))}
-        <div class="pop-actions"><button class="linkbtn" data-map="unpark" data-key="${esc(p.key)}">Quitar este aparcamiento</button></div>`);
+        <div class="pop-actions"><button class="linkbtn" data-map="unpark" data-key="${esc(p.key)}">Quitar este aparcamiento</button></div>`, popupOptions());
     bounds.push(ll(p));
   }
 
-  L.marker(depot, { icon: icon('depot', 'A', 28), keyboard: false, title: 'Almacén' }).addTo(st.layers).bindPopup('<b>Almacén</b>');
+  L.marker(depot, { icon: icon('depot', 'A', 28), keyboard: false, title: 'Almacén' }).addTo(st.layers).bindPopup('<b>Almacén</b>', popupOptions());
   d.stops.forEach((s, i) => {
     const cls = [s.done ? 'done' : '', s.id === d.current ? 'current' : '', st.selected.includes(s.id) ? 'sel' : '', parkOf(s.id) ? 'grouped' : '', bigOrder(s.load) ? 'big' : ''].join(' ');
     const m = L.marker(ll(s), { icon: icon(cls, String(i + 1)), title: s.name, zIndexOffset: st.selected.includes(s.id) ? 500 : 0 }).addTo(st.layers);
@@ -219,15 +227,17 @@ function onStop(s, marker) {
     return;
   }
   if (st.mode === 'spot') return;
+  if (marker.isPopupOpen()) return; // ya está abierto: Leaflet lo cierra con este mismo toque
   const leg = s.leg;
   const win = s.windows?.length ? s.windows.map(([a, b]) => `${fmt(a)}–${fmt(b)}`).join(', ') : 'cualquier hora';
   const order = st.data.stops.map((x, i) => `<option value="${i + 1}"${x.id === s.id ? ' selected' : ''}>${i + 1}</option>`).join('');
-  marker.bindPopup(`<b>${esc(s.name)}</b><br><span class="muted">${esc(s.label || '')}</span><br>
+  // Se quita el de antes: si no, Leaflet cerraría el globo con el mismo toque que lo abre.
+  marker.unbindPopup().bindPopup(`<b>${esc(s.name)}</b><br><span class="muted">${esc(s.label || '')}</span><br>
     ${s.entry != null ? `<b>Se entra por aquí</b>${s.entry ? `: ${esc(s.entry)}` : ''}<br>` : ''}
     ${leg ? `Llegada ${fmt(leg.arrive)} · ` : ''}Horario ${esc(win)}${parkOf(s.id) ? '<br>A pie desde el aparcamiento' : ''}
     <div class="pop-actions"><label for="map-stop-order">Posición en la ruta</label>
       <select id="map-stop-order" data-reorder-id="${esc(s.id)}">${order}</select></div>
-    ${s.done ? '' : `<div class="pop-actions"><a href="${esc(s.nav)}"${String(s.nav).startsWith('intent:') ? '' : ' target="_blank" rel="noopener"'}>Abrir en ${st.data.nav === 'gmaps' ? 'Maps' : 'Waze'}</a></div>`}`).openPopup();
+    ${s.done ? '' : `<div class="pop-actions"><a href="${esc(s.nav)}"${String(s.nav).startsWith('intent:') ? '' : ' target="_blank" rel="noopener"'}>Abrir en ${st.data.nav === 'gmaps' ? 'Maps' : 'Waze'}</a></div>`}`, popupOptions()).openPopup();
 }
 
 function panel(html) { const p = document.getElementById('map-panel'); if (p) p.innerHTML = html; }
