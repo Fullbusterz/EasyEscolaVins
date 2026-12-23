@@ -14,7 +14,7 @@ permissions:
 
 jobs:
   testflight:
-    runs-on: macos-26  # Apple exige compilar con Xcode 26 o posterior para subir a TestFlight
+    runs-on: macos-26-intel  # Apple exige Xcode 26 o posterior. Intel: los macos-26 (Apple) se quedan sin máquinas libres
     timeout-minutes: 45
     env:
       ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
