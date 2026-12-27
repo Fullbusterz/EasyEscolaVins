@@ -22,9 +22,9 @@ test('en Android, Waze se abre en su app (intent://) y no en la web', () => {
     assert.match(url, /^intent:\/\/waze\.com\/ul\?ll=41\.372,2\.077&navigate=yes#Intent;/);
     assert.match(url, /;scheme=https;/);
     assert.match(url, /;package=com\.waze;/);
-    // Quien no tenga Waze instalado no se queda a medias: Chrome abre entonces la web de siempre.
-    const fallback = decodeURIComponent(/S\.browser_fallback_url=([^;]+);/.exec(url)[1]);
-    assert.equal(fallback, 'https://waze.com/ul?ll=41.372,2.077&navigate=yes');
+    // Sin web de recambio: si la lleva, Edge abre la web de Waze aunque la app esté instalada.
+    assert.doesNotMatch(url, /browser_fallback_url/);
+    assert.match(url, /;end$/);
   });
 });
 
@@ -33,6 +33,9 @@ test('en Android, Google Maps también va a su app', () => {
     const url = navUrl('gmaps', P);
     assert.match(url, /^intent:\/\/www\.google\.com\/maps\/dir\/\?api=1&destination=41\.372,2\.077/);
     assert.match(url, /;package=com\.google\.android\.apps\.maps;/);
+    // Maps sí conserva la web de recambio: Edge abre la app igualmente, y quien no la tenga ve el mapa.
+    const fallback = decodeURIComponent(/S\.browser_fallback_url=([^;]+);/.exec(url)[1]);
+    assert.equal(fallback, 'https://www.google.com/maps/dir/?api=1&destination=41.372,2.077&travelmode=driving&dir_action=navigate');
     // El de a pie, igual (el botón «A pie» desde el aparcamiento).
     assert.match(appLink('https://www.google.com/maps/dir/?api=1&destination=41.372,2.077&travelmode=walking'), /^intent:\/\//);
   });

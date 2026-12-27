@@ -451,12 +451,16 @@ function localIso(d) {
 // En Android el enlace de siempre (https://waze.com/ul…) se queda en el navegador aunque Waze esté
 // instalado: abre la página de Waze y hay que tocar «abrir la app». Pasa en la APK y en Chrome, porque
 // Android solo salta a la app si la web está verificada para ella, y la de Waze no siempre lo está.
-// Con intent:// el enlace va derecho a la app. Quien no la tenga instalada no se queda a medias: Chrome
-// abre entonces la web (browser_fallback_url), igual que hasta ahora.
+// Con intent:// el enlace va derecho a la app.
+// El de Waze va sin web de recambio (browser_fallback_url) a propósito: con ella, Edge abre la web de Waze
+// aunque la app esté instalada (comprobado en un móvil con Edge 159; Chrome sí abre la app). La APK usa el
+// navegador que cada uno tenga por defecto, así que ahí también pasa. Sin recambio, Edge pregunta «¿Abrir
+// Waze?», y a quien no la tenga instalada Android le abre su ficha de Google Play.
+// A Maps no le pasa, y conserva la web de recambio.
 // En iPhone y en el ordenador no hace falta y se deja el enlace normal.
 const ANDROID_NAV_APPS = [
-  [/^https:\/\/waze\.com\//, 'com.waze'],
-  [/^https:\/\/www\.google\.com\/maps\//, 'com.google.android.apps.maps'],
+  { url: /^https:\/\/waze\.com\//, pkg: 'com.waze', webFallback: false },
+  { url: /^https:\/\/www\.google\.com\/maps\//, pkg: 'com.google.android.apps.maps', webFallback: true },
 ];
 
 const isAndroidUA = () => { try { return /Android/i.test(navigator.userAgent || ''); } catch { return false; } };
@@ -464,11 +468,11 @@ const isAndroidUA = () => { try { return /Android/i.test(navigator.userAgent || 
 /** El mismo enlace, pero dirigido a la app de navegación cuando el móvil es Android. */
 export function appLink(url) {
   if (!isAndroidUA()) return url;
-  const pkg = ANDROID_NAV_APPS.find(([host]) => host.test(url))?.[1];
-  if (!pkg) return url;
+  const nav = ANDROID_NAV_APPS.find((x) => x.url.test(url));
+  if (!nav) return url;
   // La web de recambio va codificada: lleva & y =, que aquí separarían los campos del intent.
-  const fallback = encodeURIComponent(url);
-  return `intent://${url.replace(/^https:\/\//, '')}#Intent;scheme=https;package=${pkg};S.browser_fallback_url=${fallback};end`;
+  const fallback = nav.webFallback ? `S.browser_fallback_url=${encodeURIComponent(url)};` : '';
+  return `intent://${url.replace(/^https:\/\//, '')}#Intent;scheme=https;package=${nav.pkg};${fallback}end`;
 }
 
 export function navUrl(app, p) {
