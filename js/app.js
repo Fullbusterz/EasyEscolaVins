@@ -14,7 +14,7 @@ import { parsePortal, readPortalHash, bridgeUrl, portalReaderBody } from './port
 import * as store from './store.js';
 import { watchTextSize, watchBars } from './textsize.js';
 
-export const VERSION = '1.22.2';
+export const VERSION = '1.22.3';
 
 // ---------- Utilidades ----------
 
@@ -1147,6 +1147,7 @@ function renderSettings() {
   <div class="tiny faint" style="text-align:center;margin:22px 0 4px;line-height:1.6">RutaEscolà · v${VERSION}${isNative ? ' · app de iPhone' : ''}<br>
     Clientes y rutas se guardan en este móvil. Para buscar direcciones y calcular tiempos se consultan
     servicios de mapas; tu posición solo se usa para calcular la siguiente parada.<br>
+    <a href="https://fullbusterz.github.io/EasyEscolaVins/privacidad.html" target="_blank" rel="noopener" style="display:inline-block;padding:12px">Política de privacidad</a><br>
     Rutas: © openrouteservice by HeiGIT · Tráfico: © TomTom<br>
     Direcciones: © <a href="https://www.icgc.cat/" target="_blank" rel="noopener">ICGC</a> (CC BY 4.0) ·
     <a href="https://www.cartociudad.es/" target="_blank" rel="noopener">CartoCiudad</a> © IGN (CC BY 4.0) ·
@@ -2179,7 +2180,9 @@ async function pasteAdd() {
     n++;
     sh.busy = `Buscando direcciones ${n}/${items.length}…`;
     renderSheet();
-    const mem = store.findClient(it.name);
+    // La ruta de ejemplo no toca los clientes guardados: ni los usa ni se recuerda.
+    const demo = !!portal?.demo;
+    const mem = demo ? null : store.findClient(it.name);
     const stop = stopDraft(mem || {});
     stop.name = (mem?.name || it.name).slice(0, 120);
     if (mem?.windowsConfirmed && mem.windows?.length) stop.windows = mem.windows.map((w) => [...w]);
@@ -2198,14 +2201,15 @@ async function pasteAdd() {
     }
     if (!located(stop)) unlocated++;
     const fields = stopFields(stop);
-    if (keepMem) fields.notes = [mem.notes, portal ? it.notes : ''].filter(Boolean).join('\n').slice(0, 500);
+    if (demo) fields.notes = it.notes;
+    else if (keepMem) fields.notes = [mem.notes, portal ? it.notes : ''].filter(Boolean).join('\n').slice(0, 500);
     else if (portal) {
       // Del portal se recuerda dónde está y el teléfono; el horario solo si vale para todos los días.
       store.rememberClient({ ...fields, notes: undefined, windowsConfirmed: undefined,
         windows: mem?.windowsConfirmed || !it.clientWindows.length ? undefined : it.clientWindows });
       fields.notes = [mem?.notes, it.notes].filter(Boolean).join('\n').slice(0, 500);
     } else store.rememberClient(fields);
-    r.stops.push({ id: uid(), ...fields, ...(portal && it.load ? { load: it.load } : {}), done: false });
+    r.stops.push({ id: uid(), ...fields, ...(portal && it.load ? { load: it.load } : {}), ...(demo ? { demo: true } : {}), done: false });
   }
   if (r.status === 'done') r.status = 'draft';
   store.save();

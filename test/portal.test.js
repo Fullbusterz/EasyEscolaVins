@@ -271,3 +271,10 @@ test('las cajas grandes se cuentan aparte (los dos tramos de arriba del portal)'
   assert.equal(mezcla.load.big, 2); // una de 6 a 11 y una de 12
   assert.equal(mezcla.load.loose, 12);
 });
+
+test('la ruta de ejemplo de la APK entra marcada; una de verdad, no', () => {
+  const p = { ruta: 'escola-portal', v: 1, fecha: '28/12/2026', id: 'demo', paradas: [['EJ1', 'Ejemplo · Bar', 'C/ X, 1', 'GAVA', '', 'DE 9 A 13', '', '', 1]] };
+  assert.equal(parsePortal(JSON.stringify({ ...p, demo: true })).demo, true);
+  assert.equal(parsePortal(JSON.stringify(p)).demo, false);
+  assert.equal(parsePortal(JSON.stringify({ ...p, demo: 'true' })).demo, false);
+});

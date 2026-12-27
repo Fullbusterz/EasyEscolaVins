@@ -249,7 +249,8 @@ export function parsePortal(text) {
       load: g.load,
     };
   });
-  return { date, id: txt(p.id, 20), stops };
+  // La demostración sin cuenta de la APK (1.8.0) manda una ruta inventada: entra marcada como ejemplo.
+  return { date, id: txt(p.id, 20), demo: p.demo === true, stops };
 }
 
 // ---------- El marcador ----------

@@ -2,7 +2,7 @@
 // Las búsquedas y los cálculos de ruta siempre van a la red.
 // Al publicar cambios hay que subir VERSION (y la de js/app.js): así el móvil descarga el
 // conjunto nuevo completo y avisa con "Hay una versión nueva".
-const VERSION = '1.22.2';
+const VERSION = '1.22.3';
 const CACHE = `ruta-escola-${VERSION}`;
 const SHELL = [
   './', 'index.html', 'css/app.css', 'manifest.webmanifest',
@@ -10,6 +10,8 @@ const SHELL = [
   'vendor/leaflet/leaflet.js', 'vendor/leaflet/leaflet.css',
   'icons/icon.svg', 'icons/icon-192.png', 'icons/icon-512.png',
 ];
+// Solo estas direcciones son la app. Las demás páginas (la política de privacidad) se abren tal cual.
+const APP = ['./', 'index.html'].map((u) => new URL(u, location.href).pathname);
 
 self.addEventListener('install', (e) => {
   // cache: 'reload' salta la caché HTTP para no guardar una mezcla de archivos viejos y nuevos.
@@ -36,7 +38,7 @@ self.addEventListener('fetch', (e) => {
   if (url.origin !== location.origin) return; // APIs de mapas: directo a la red
   e.respondWith((async () => {
     const cache = await caches.open(CACHE);
-    const hit = req.mode === 'navigate'
+    const hit = req.mode === 'navigate' && APP.includes(url.pathname)
       ? await cache.match('index.html')
       : await cache.match(req, { ignoreSearch: true });
     return hit || fetch(req);
