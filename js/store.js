@@ -258,13 +258,22 @@ export function hasRoute(date) {
   return !!state.routes[date]?.stops?.length;
 }
 
+// Un día sin paradas no está en marcha ni terminado: está por planificar. Sin esto, al quitar la última
+// parada con la ruta empezada el día se quedaba en «Ruta terminada», sin forma de añadir otras.
+export function resetIfEmpty(r) {
+  if (r.stops?.length) return false;
+  Object.assign(r, { status: 'draft', plan: null, current: null, manual: null, postponed: [], lastChange: null, dum: null, vanAt: null, pairs: {} });
+  return true;
+}
+
 export function pruneOldRoutes(keepDays = 21) {
   const limit = new Date();
   limit.setDate(limit.getDate() - keepDays);
   const iso = isoDate(limit), today = isoDate();
   for (const [d, r] of Object.entries(state.routes)) {
-    if (d < iso) delete state.routes[d];
-    else if (d < today || r.status === 'done') r.pairs = {}; // los tiempos solo sirven el mismo día
+    if (d < iso) { delete state.routes[d]; continue; }
+    resetIfEmpty(r); // desbloquea los días que ya se quedaron así
+    if (d < today || r.status === 'done') r.pairs = {}; // los tiempos solo sirven el mismo día
   }
   save();
 }

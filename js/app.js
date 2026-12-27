@@ -14,7 +14,7 @@ import { parsePortal, readPortalHash, bridgeUrl, portalReaderBody } from './port
 import * as store from './store.js';
 import { watchTextSize, watchBars } from './textsize.js';
 
-export const VERSION = '1.22.1';
+export const VERSION = '1.22.2';
 
 // ---------- Utilidades ----------
 
@@ -2016,10 +2016,19 @@ const actions = {
     const s = r.stops.find((x) => x.id === id);
     if (!(await ask(`¿Quitar ${s?.name || 'esta parada'} de la ruta?`, { ok: 'Quitar', danger: true }))) return;
     const idx = r.stops.indexOf(s);
+    const { status, plan } = r;
     r.stops = r.stops.filter((x) => x.id !== id);
     if (r.current === id) r.current = null;
+    const emptied = store.resetIfEmpty(r);
     store.save(); closeSheet();
-    const restore = () => { r.stops.splice(idx, 0, s); store.save(); if (r.status === 'active') replanActive('Parada recuperada'); else render(); };
+    const restore = () => {
+      r.stops.splice(idx, 0, s);
+      // Quitar la última vacía el día, y quitar la última pendiente cierra la ruta: al deshacer, sigue como estaba.
+      if (emptied) Object.assign(r, { status, plan });
+      else if (status === 'active' && r.status === 'done') r.status = 'active';
+      store.save();
+      if (r.status === 'active') replanActive('Parada recuperada'); else render();
+    };
     if (r.status === 'active') replanActive(null).then(() => toast('Parada quitada', 6000, { label: 'Deshacer', fn: restore }));
     else { render(); toast('Parada quitada', 6000, { label: 'Deshacer', fn: restore }); }
   },

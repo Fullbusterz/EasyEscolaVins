@@ -226,3 +226,33 @@ test('el punto de entrada viaja con el cliente (pasar configuración y copia) y 
   store.importClients(json);
   assert.deepEqual(store.route('2099-11-02').stops[0].entry, ramp);
 });
+
+test('un día que se queda sin paradas vuelve a estar por planificar', () => {
+  const r = store.route('2098-01-01');
+  Object.assign(r, {
+    stops: [], status: 'active', plan: { order: ['a'], legs: [] }, current: 'a', manual: ['a'], postponed: ['a'],
+    lastChange: { x: 1 }, vanAt: { lat: 41, lon: 2 }, pairs: { 'a>b': { m: 3 } },
+  });
+  assert.equal(store.resetIfEmpty(r), true);
+  assert.equal(r.status, 'draft');
+  for (const k of ['plan', 'current', 'manual', 'lastChange', 'vanAt']) assert.equal(r[k], null, k);
+  assert.deepEqual(r.postponed, []);
+  assert.deepEqual(r.pairs, {});
+});
+
+test('con paradas, hechas o pendientes, la ruta no se toca', () => {
+  const r = { stops: [{ id: 'a', done: true }], status: 'done', plan: { order: ['a'] }, current: null };
+  const before = structuredClone(r);
+  assert.equal(store.resetIfEmpty(r), false);
+  assert.deepEqual(r, before);
+});
+
+test('al abrir la app se arregla un día que ya se había quedado en «Ruta terminada» sin paradas', () => {
+  const stuck = store.route(store.isoDate());
+  Object.assign(stuck, { stops: [], status: 'done', plan: { order: [], legs: [] } });
+  const finished = store.route('2098-01-02');
+  Object.assign(finished, { stops: [{ id: 'z', done: true }], status: 'done' });
+  store.pruneOldRoutes();
+  assert.equal(store.route(store.isoDate()).status, 'draft');
+  assert.equal(store.route('2098-01-02').status, 'done');
+});
