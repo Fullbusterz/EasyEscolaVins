@@ -454,8 +454,11 @@ function localIso(d) {
 // Con intent:// el enlace va derecho a la app.
 // El de Waze va sin web de recambio (browser_fallback_url) a propósito: con ella, Edge abre la web de Waze
 // aunque la app esté instalada (comprobado en un móvil con Edge 159; Chrome sí abre la app). La APK usa el
-// navegador que cada uno tenga por defecto, así que ahí también pasa. Sin recambio, Edge pregunta «¿Abrir
-// Waze?», y a quien no la tenga instalada Android le abre su ficha de Google Play.
+// navegador que cada uno tenga por defecto, así que ahí también pasa. A quien no la tenga instalada,
+// Android le abre su ficha de Google Play.
+// Aun así, Edge pregunta «¿Abrir Waze?» en cada parada, y no deja recordarlo. Con el mismo punto en formato
+// geo: no pregunta, y Waze arranca la ruta igual. Solo para Edge: en los demás, el enlace que documenta Waze.
+// (google.navigation: también lo entiende Waze, pero Edge pregunta.)
 // A Maps no le pasa, y conserva la web de recambio.
 // En iPhone y en el ordenador no hace falta y se deja el enlace normal.
 const ANDROID_NAV_APPS = [
@@ -464,6 +467,7 @@ const ANDROID_NAV_APPS = [
 ];
 
 const isAndroidUA = () => { try { return /Android/i.test(navigator.userAgent || ''); } catch { return false; } };
+const isEdgeAndroidUA = () => isAndroidUA() && /\bEdgA\//.test(navigator.userAgent);
 
 /** El mismo enlace, pero dirigido a la app de navegación cuando el móvil es Android. */
 export function appLink(url) {
@@ -478,6 +482,7 @@ export function appLink(url) {
 export function navUrl(app, p) {
   p = { lat: Number(p.lat), lon: Number(p.lon) };
   if (app === 'gmaps') return appLink(`https://www.google.com/maps/dir/?api=1&destination=${p.lat},${p.lon}&travelmode=driving&dir_action=navigate`);
+  if (isEdgeAndroidUA()) return `intent:${p.lat},${p.lon}?q=${p.lat},${p.lon}#Intent;scheme=geo;package=com.waze;end`;
   return appLink(`https://waze.com/ul?ll=${p.lat},${p.lon}&navigate=yes`);
 }
 

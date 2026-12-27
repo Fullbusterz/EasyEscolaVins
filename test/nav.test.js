@@ -28,6 +28,19 @@ test('en Android, Waze se abre en su app (intent://) y no en la web', () => {
   });
 });
 
+test('en Android con Edge, Waze va en formato geo: para que no pregunte en cada parada', () => {
+  const edge = 'Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36 EdgA/159.0.0.0';
+  withUserAgent(edge, () => {
+    assert.equal(navUrl('waze', P), 'intent:41.372,2.077?q=41.372,2.077#Intent;scheme=geo;package=com.waze;end');
+    // Maps no cambia: Edge abre la app sin preguntar.
+    assert.match(navUrl('gmaps', P), /^intent:\/\/www\.google\.com\/maps\/dir\//);
+  });
+  // El Edge del ordenador no es Android: enlace de siempre.
+  withUserAgent('Mozilla/5.0 (Windows NT 10.0; Win64; x64) Chrome/159.0.0.0 Safari/537.36 Edg/159.0.0.0', () => {
+    assert.equal(navUrl('waze', P), 'https://waze.com/ul?ll=41.372,2.077&navigate=yes');
+  });
+});
+
 test('en Android, Google Maps también va a su app', () => {
   withUserAgent('Mozilla/5.0 (Linux; Android 14) Chrome/131 Mobile', () => {
     const url = navUrl('gmaps', P);
