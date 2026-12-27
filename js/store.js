@@ -312,6 +312,15 @@ export function applyConfig(cfg) {
   return applied;
 }
 
+// Los ajustes de tu propia copia. Los de antes de contar cajas (serviceV) o del margen (hoursV) significaban otra cosa.
+function restoreSettings(cfg) {
+  if (!cfg || typeof cfg !== 'object') return false;
+  const { service, park, ...rest } = cfg;
+  applyConfig(cfg.serviceV === 1 ? cfg : rest);
+  if (cfg.hoursV === 2 && typeof cfg.useWindows === 'boolean') setSettings({ useWindows: cfg.useWindows });
+  return true;
+}
+
 export function exportClients() {
   return JSON.stringify({ app: 'ruta-escola', version: 1, exportedAt: new Date().toISOString(), clients: state.clients }, null, 2);
 }
@@ -332,7 +341,8 @@ function importRoutes(routes) {
   let n = 0;
   if (!routes || typeof routes !== 'object') return 0;
   for (const [date, r] of Object.entries(routes)) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || Object.hasOwn(state.routes, date) || !Array.isArray(r?.stops)) continue;
+    // Un día sin paradas no cuenta como tuyo: la app lo crea vacío solo con abrirse.
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(date) || state.routes[date]?.stops?.length || !Array.isArray(r?.stops) || !r.stops.length) continue;
     const stops = r.stops.slice(0, 200).map((x) => {
       const c = sanitizeClient(x);
       if (!c || typeof x.id !== 'string') return null;
@@ -354,6 +364,9 @@ export function importClients(json) {
   if (json.length > MAX_IMPORT_BYTES) throw new Error('Archivo demasiado grande');
   const data = JSON.parse(json);
   if (!data || typeof data.clients !== 'object' || Array.isArray(data.clients)) throw new Error('Archivo no válido');
+  // Copia restaurada en una app sin estrenar (móvil nuevo o cambio de app): vuelven también los ajustes.
+  const unused = !Object.keys(state.clients).length && !Object.values(state.routes).some((r) => r?.stops?.length);
+  const settings = data.kind === 'backup' && unused && restoreSettings(data.settings);
   let added = 0, updated = 0;
   for (const raw of Object.values(data.clients)) {
     const c = sanitizeClient(raw);
@@ -369,5 +382,5 @@ export function importClients(json) {
   }
   const routes = data.kind === 'backup' ? importRoutes(data.routes) : 0;
   save();
-  return { added, updated, routes };
+  return { added, updated, routes, settings };
 }

@@ -1,7 +1,7 @@
 import { parseList, fmt, toMin, clientKey } from './parse.js';
 import { geocode, navUrl, appLink, currentPosition, coordsFromText, orsMatrix, trafficLegs, haversineKm, onRouteUsage, netWarning } from './geo.js';
 import { TOMTOM_KEY, ORS_KEY } from './config.js';
-import { isNative, plugin, tap, shareFileNative, setupNativeShell } from './native.js';
+import { isNative, isAndroidApp, plugin, tap, shareFileNative, setupNativeShell, onDelivery, onBack } from './native.js';
 import { computePlan } from './planner.js';
 import { groupKey, walkMin, TROLLEY_BOXES, LOOSE_PER_BOX } from './parking.js';
 import { bigOrder } from './portal.js';
@@ -14,7 +14,7 @@ import { parsePortal, readPortalHash, bridgeUrl, portalReaderBody } from './port
 import * as store from './store.js';
 import { watchTextSize, watchBars } from './textsize.js';
 
-export const VERSION = '1.22.5';
+export const VERSION = '1.23.0';
 
 // ---------- Utilidades ----------
 
@@ -453,6 +453,13 @@ function stopCard(s, i, leg, extra = '', park = null) {
   </button></li>`;
 }
 
+// La app de Android de antes (hasta la 1.8.0) abría la web en el navegador y guardaba allí los clientes. La de
+// ahora los guarda ella misma y no puede leer los del navegador: se pasan con una copia.
+const oldAppLink = (cls, text) => `<a class="${cls}" style="margin-top:10px" href="https://fullbusterz.github.io/EasyEscolaVins/" target="_blank" rel="noopener">${text}</a>`;
+
+// En la app de Android el selector deja en gris, sin poder tocarla, una copia que haya llegado sin su tipo (.txt, Drive…).
+const importInput = () => `<input type="file" id="import-file"${isAndroidApp ? '' : ' accept="application/json,.json"'} class="sr-file">`;
+
 // Lo que ve quien abre la app por primera vez: pocos pasos, y cada uno se marca al hacerlo.
 function firstSteps() {
   const step = (done, n, title, body) => `<li class="${done ? 'ok' : ''}"><span class="n">${done ? I.check : n}</span><div class="grow"><b>${title}</b>${body}</div></li>`;
@@ -464,9 +471,14 @@ function firstSteps() {
     steps.push(step(false, ++n, 'Pide al encargado que active las rutas',
       `<div class="small muted">Sin ellas la ruta sale aproximada. Se activan en Ajustes.</div>`));
   }
+  if (isAndroidApp) {
+    steps.push(step(false, ++n, '¿Ya usabas Ruta en este móvil?',
+      `<div class="small muted">Tus clientes siguen en el navegador. Ábrela allí, entra en Ajustes, toca «Hacer copia de seguridad» y luego importa aquí ese archivo.</div>
+       ${oldAppLink('btn line block', 'Abrir la de antes')}`));
+  }
   steps.push(step(store.clientList().length > 0, ++n, '¿Te pasa un compañero sus clientes?',
     `<div class="small muted">Si te ha mandado su archivo, impórtalo y tendrás sus clientes y el almacén.</div>
-     <label class="btn line block" style="cursor:pointer;margin-top:10px">Importar archivo<input type="file" id="import-file" accept="application/json,.json" class="sr-file"></label>`));
+     <label class="btn line block" style="cursor:pointer;margin-top:10px">Importar archivo${importInput()}</label>`));
   steps.push(step(false, ++n, 'Practica una ruta',
     `<div class="small muted">6 paradas de ejemplo. Se borra con un toque.</div>
      <button class="btn ghost block" data-action="demo" style="margin-top:10px">Probar una ruta de ejemplo</button>`));
@@ -1055,7 +1067,7 @@ function sheetBring() {
 
 // En Ajustes solo queda el acceso: lo demás vive en la hoja de arriba.
 function renderBridge() {
-  if (portalApp() || portalNative()) return ''; // con la APK o la app de iPhone ya se trae de un toque
+  if (portalApp() || portalNative()) return ''; // con la APK o la app ya se trae de un toque
   if (isAndroid) {
     return `
   <h2 class="section-title">Traer la ruta del portal</h2>
@@ -1117,10 +1129,10 @@ function renderSettings() {
     <button class="btn line block" data-action="export-config">Pasar configuración a un compañero</button>
     <div class="actions2" style="margin:10px 0 0">
       <button class="btn ghost" data-action="export">Pasar clientes</button>
-      <label class="btn ghost" style="cursor:pointer">Importar<input type="file" id="import-file" accept="application/json,.json" class="sr-file"></label>
+      <label class="btn ghost" style="cursor:pointer">Importar${importInput()}</label>
       <button class="btn ghost" style="grid-column:1 / -1" data-action="paste-config">Pegar configuración</button>
     </div>
-    <div class="hint" style="margin:10px 0 0">Al importar no se borra nada: se suma a lo que ya hay.</div>
+    <div class="hint" style="margin:10px 0 0">Al importar no se borra nada: se suma a lo que ya hay.${isAndroidApp ? `<br>¿Te faltan clientes de la app de antes? Siguen en el navegador: ${oldAppLink('linkbtn', 'ábrela')}, haz allí una copia e impórtala.` : ''}</div>
     <div class="tiny ${ui.persisted || isNative ? 'faint' : 'warn-ink'}" style="margin-top:12px">${ui.persisted || isNative ? 'Datos protegidos: el móvil no los borrará aunque le falte espacio.' : 'El móvil podría borrar los datos si se queda sin espacio: haz una copia de vez en cuando.'}</div>
   </div>
 
@@ -1144,7 +1156,7 @@ function renderSettings() {
     </div>
   </details>
 
-  <div class="tiny faint" style="text-align:center;margin:22px 0 4px;line-height:1.6">RutaEscolà · v${VERSION}${isNative ? ' · app de iPhone' : ''}<br>
+  <div class="tiny faint" style="text-align:center;margin:22px 0 4px;line-height:1.6">RutaEscolà · v${VERSION}${isNative ? (isAndroidApp ? ' · app de Android' : ' · app de iPhone') : ''}<br>
     Clientes y rutas se guardan en este móvil. Para buscar direcciones y calcular tiempos se consultan
     servicios de mapas; tu posición solo se usa para calcular la siguiente parada.<br>
     <a href="https://fullbusterz.github.io/EasyEscolaVins/privacidad.html" target="_blank" rel="noopener" style="display:inline-block;padding:12px">Política de privacidad</a><br>
@@ -2248,7 +2260,7 @@ function canDownload() {
 }
 
 async function shareFile(json, name, title) {
-  // En la app de iPhone, con la hoja de compartir del sistema (Drive, WhatsApp, Archivos…).
+  // En la app, con la hoja de compartir del sistema (Drive, WhatsApp, Archivos…).
   const native = await shareFileNative(json, name, title);
   if (native !== null) return native;
   try {
@@ -2284,9 +2296,9 @@ async function importConfigText(txt) {
       if (!ok) return false;
       applied = store.applyConfig(data.settings);
     }
-    const { added, updated, routes } = store.importClients(txt);
+    const { added, updated, routes, settings } = store.importClients(txt);
     toast([applied.length ? `Listo: ${applied.join(', ')}` : '', `${plural(added, 'cliente nuevo', 'clientes nuevos')} · ${updated} actualizados`,
-      routes ? plural(routes, 'ruta recuperada', 'rutas recuperadas') : ''].filter(Boolean).join(' · '), 5000);
+      routes ? plural(routes, 'ruta recuperada', 'rutas recuperadas') : '', settings ? 'ajustes recuperados' : ''].filter(Boolean).join(' · '), 5000);
     render();
     return true;
   } catch (err) {
@@ -2324,7 +2336,7 @@ function applyUpdate() {
 }
 
 function registerServiceWorker() {
-  // La app de iPhone lleva la web dentro y se actualiza con la App Store / TestFlight.
+  // La app lleva la web dentro y se actualiza con su tienda.
   if (isNative || !('serviceWorker' in navigator) || location.protocol === 'file:') return;
   // Solo se recarga al cambiar de versión, no la primera vez que el service worker toma el control.
   const hadController = !!navigator.serviceWorker.controller;
@@ -2513,7 +2525,7 @@ async function pasteFromClipboard() {
   receive({ text: text.slice(0, 100000), trusted: true });
 }
 
-// La app de iPhone trae la ruta ella misma: abre el portal dentro y la lee (ver native/). Sin marcador.
+// La app trae la ruta ella misma: abre el portal dentro y la lee. Sin marcador.
 function portalNative() {
   return !!plugin('Portal');
 }
@@ -2529,6 +2541,15 @@ async function openNativePortal() {
   } catch (e) {
     toast(e?.message || 'No se ha podido abrir el portal', 5000);
   }
+}
+
+// Atrás en Android: primero la pregunta, luego la hoja, luego vuelve a la ruta; y si no hay nada, sale.
+function goBack() {
+  const no = $('#ask:not([hidden]) [data-ask="0"]');
+  if (no) { no.click(); return true; }
+  if (ui.sheet) { requestCloseSheet(); return true; }
+  if (ui.tab !== 'route') { ui.tab = 'route'; render(); window.scrollTo(0, 0); return true; }
+  return false;
 }
 
 function portalApp() {
@@ -2581,6 +2602,9 @@ render();
 receive(first);
 // Con la app ya abierta, la APK manda la ruta cambiando solo el #: no se recarga la página.
 window.addEventListener('hashchange', () => receive(incoming()));
+// En la app de Android, lo que llega por el aviso o compartido desde otra app, y el botón «atrás».
+onDelivery(receive);
+onBack(goBack);
 store.requestPersist().then((p) => { ui.persisted = p; if (ui.tab === 'settings' && !ui.sheet) render(); });
 // Si el iPhone cambia de tamaño de letra (o se gira), se recoloca todo.
 addEventListener('resize', () => measureBars());

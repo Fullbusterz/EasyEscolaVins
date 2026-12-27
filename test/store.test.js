@@ -118,6 +118,39 @@ test('copia de seguridad: sin claves, y al restaurar recupera clientes y días q
   assert.equal(store.route('2099-12-24').stops[0].name, 'Celler Copia');
 });
 
+test('restaurar una copia rellena el día que la app acaba de crear vacío, sin pisar uno con paradas', () => {
+  const stop = (id, name) => ({ id, name, address: 'C/ Major 1', lat: 41.3, lon: 2.1, windows: [], service: 10 });
+  store.db().routes = {};
+  store.route('2099-11-01').stops.push(stop('c1', 'De la copia'));
+  store.route('2099-11-02').stops.push(stop('c2', 'De la copia'));
+  const json = store.exportBackup();
+  store.db().routes = {};
+  store.route('2099-11-01'); // al abrir la app nueva, el día en pantalla ya existe, vacío
+  store.route('2099-11-02').stops.push(stop('m1', 'Mía'));
+  assert.equal(store.importClients(json).routes, 1);
+  assert.deepEqual(store.route('2099-11-01').stops.map((x) => x.name), ['De la copia']);
+  assert.deepEqual(store.route('2099-11-02').stops.map((x) => x.name), ['Mía']);
+});
+
+test('restaurar una copia en una app sin estrenar recupera los ajustes; si ya hay datos, se respetan los de aquí', () => {
+  const previous = { ...store.settings() };
+  store.db().clients = {}; store.db().routes = {};
+  store.setSettings({ orsKey: 'ClavePersonalORS123456', nav: 'gmaps', shiftStart: '06:15', useWindows: false, returnToDepot: false, depot: { name: 'Otro almacén', lat: 41.4, lon: 2.2 } });
+  store.rememberClient({ name: 'Celler Ajustes', address: 'C/ Major 1' });
+  const json = store.exportBackup();
+  const defaults = { orsKey: '', nav: 'waze', shiftStart: '07:30', useWindows: true, returnToDepot: true, depot: store.DEFAULT_DEPOT };
+
+  store.db().clients = {}; store.setSettings(defaults); store.route('2099-11-03');
+  assert.equal(store.importClients(json).settings, true);
+  const { nav, shiftStart, useWindows, returnToDepot, depot, orsKey } = store.settings();
+  assert.deepEqual({ nav, shiftStart, useWindows, returnToDepot, depot: depot.name, orsKey }, { nav: 'gmaps', shiftStart: '06:15', useWindows: false, returnToDepot: false, depot: 'Otro almacén', orsKey: '' });
+
+  store.setSettings(defaults);
+  assert.equal(store.importClients(json).settings, false);
+  assert.equal(store.settings().nav, 'waze');
+  store.db().clients = {}; store.db().routes = {}; store.setSettings(previous);
+});
+
 test('pasar configuración: almacén y horario, nunca las claves; al importar solo se aceptan valores válidos', () => {
   store.setSettings({ orsKey: 'ClavePersonalORS123456', tomtomKey: 'ClavePersonalTomTom123', shiftStart: '07:00' });
   const text = store.exportConfig();

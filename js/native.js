@@ -1,10 +1,13 @@
-// Lo que cambia dentro de la app de iPhone (la de verdad, hecha con Capacitor: ver native/ y el LEEME).
-// La web es la misma; aquí solo se cambia lo que en una app se hace de otra manera. En el navegador nada de
+// Lo que cambia dentro de la app de iPhone (hecha con Capacitor: ver native/ y el LEEME) y de la de Android
+// (igual, en su propio repositorio). La web es la misma; aquí solo se cambia lo que en una app se hace de otra manera. En el navegador nada de
 // esto hace nada y todo sigue como siempre.
 
 const cap = () => { try { return globalThis.Capacitor || null; } catch { return null; } };
 
 export const isNative = (() => { try { return !!cap()?.isNativePlatform?.(); } catch { return false; } })();
+
+/** Dentro de la app de Android con la web dentro. No es la APK de antes, que abría la web en el navegador. */
+export const isAndroidApp = isNative && (() => { try { return cap().getPlatform?.() === 'android'; } catch { return false; } })();
 
 // Identificador de la app de iPhone, igual que en native/capacitor.config.json.
 export const IOS_BUNDLE_ID = 'com.flixescola.ruta';
@@ -23,7 +26,7 @@ export function tap() {
 }
 
 /**
- * Compartir un archivo (copias de seguridad, configuración) con la hoja de compartir del iPhone.
+ * Compartir un archivo (copias de seguridad, configuración) con la hoja de compartir del móvil.
  * Devuelve true si se ha compartido, false si se ha cancelado y null si hay que usar otra vía.
  */
 export async function shareFileNative(text, name, title) {
@@ -38,7 +41,7 @@ export async function shareFileNative(text, name, title) {
   }
 }
 
-/** Dónde estás, con el GPS del iPhone (pide permiso a la app una vez, no a la web cada vez). */
+/** Dónde estás, con el GPS del móvil (pide permiso a la app una vez, no a la web cada vez). */
 export async function nativePosition(timeout = 8000) {
   const geo = plugin('Geolocation');
   if (!geo) return undefined; // no hay plugin: que lo haga el navegador
@@ -48,6 +51,30 @@ export async function nativePosition(timeout = 8000) {
   } catch {
     return null;
   }
+}
+
+/**
+ * Lo que llega a la app de Android sin haberlo pedido desde aquí: la ruta traída al tocar el aviso (de fiar) o
+ * un texto compartido desde WhatsApp o el correo (no). La app lo guarda hasta que haya quien lo escuche, así
+ * que con la app cerrada tampoco se pierde.
+ */
+export function onDelivery(fn) {
+  if (!isAndroidApp) return;
+  try {
+    const added = plugin('Portal')?.addListener?.('entrega', (d) => {
+      if (d?.text) fn({ text: String(d.text).slice(0, 100000), trusted: d.trusted === true });
+    });
+    added?.catch?.(() => {});
+  } catch { /* sin el plugin no llega nada */ }
+}
+
+/**
+ * El botón «atrás» de Android. La app pregunta aquí antes de irse a segundo plano: close() cierra lo que haya
+ * abierto y devuelve true, o false si no había nada que cerrar.
+ */
+export function onBack(close) {
+  if (!isAndroidApp) return;
+  globalThis.rutaAtras = () => { try { return close() === true; } catch { return false; } };
 }
 
 /** Arreglos de la app al arrancar: barra de estado clara sobre fondo oscuro, sin pantalla de carga. */
