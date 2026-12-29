@@ -1,48 +1,29 @@
-// Une los tiempos de carretera y el tráfico con el optimizador.
-//
-// Pedir todos los pares de 25 paradas son 676 tiempos en cada cálculo. Pero
-// una buena ruta casi nunca salta de una punta a la otra: va de una parada a alguna de sus vecinas. Así que
-// se piden solo los pares entre cada parada y sus vecinas más cercanas (y la salida a todas); los demás se
-// estiman con la línea recta y los minutos por kilómetro que ORS acaba de dar para esa zona. Luego la
-// consulta con tráfico de la ruta elegida pone los tiempos de verdad en los tramos que se van a hacer.
-//
-// Los pares se reutilizan en cada «Siguiente» y al añadir una parada solo se piden los suyos. Viven en
-// memoria (app.js) durante el día.
-
-import { orsMatrix, trafficLegs, haversineKm, trafficFactor, estimate, calibrate, guess, sameSpot, netWarning } from './geo.js';
+import { orsMatrix, trafficRoute, haversineKm, trafficClock, calibrate, guess, sameSpot, netWarning, trafficModel } from './geo.js';
 import { optimize, evaluate } from './solver.js';
 import { walkPlan, walkMin } from './parking.js';
 
 // La clave incluye la ubicación: si una parada o el almacén se mueven, sus tiempos guardados dejan de valer.
 const nodeKey = (p, id) => `${id}@${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
 const pairKey = (a, b) => `${a}>${b}`;
+const keySpot = (key) => {
+  const [lat, lon] = key.slice(key.lastIndexOf('@') + 1).split(',').map(Number);
+  return { lat, lon };
+};
+// Coordenadas de los dos extremos de un tramo guardado, o null si la clave no las lleva.
+const pairEnds = (key) => {
+  const ends = key.split('>').map(keySpot);
+  return ends.length === 2 && ends.every((p) => Number.isFinite(p.lat) && Number.isFinite(p.lon)) ? ends : null;
+};
 
-// Con pocas paradas se piden todos los pares (son pocos); con más, cada parada con sus vecinas.
-export const FULL_UP_TO = 6;
-export const NEIGHBORS = 5;
-
-// Índices de `list` más cercanos a p (en línea recta), sin contar `skip`.
-const nearest = (p, list, k, skip = -1) => list.map((q, idx) => ({ idx, d: haversineKm(p, q) }))
-  .filter((x) => x.idx !== skip).sort((a, b) => a.d - b.d).slice(0, k).map((x) => x.idx);
-
-/**
- * Qué pares (índices de nodo: 1..n paradas, n+1 almacén) merece la pena pedir entre las paradas.
- * Todos con todos hasta FULL_UP_TO paradas; con más, cada parada con sus NEIGHBORS más cercanas, en los dos
- * sentidos. Devuelve una lista de [i, j].
- */
-export function wantedPairs(stops, { full = FULL_UP_TO, k = NEIGHBORS, returnToDepot = true } = {}) {
-  const n = stops.length;
-  const out = new Map();
-  const add = (i, j) => { if (i !== j) out.set(`${i},${j}`, [i, j]); };
-  if (n <= full) {
-    for (let i = 1; i <= n; i++) for (let j = 1; j <= n; j++) add(i, j);
-    if (returnToDepot) for (let i = 1; i <= n; i++) add(i, n + 1);
-  } else {
-    stops.forEach((s, a) => {
-      for (const b of nearest(s, stops, k, a)) { add(a + 1, b + 1); add(b + 1, a + 1); }
-    });
+// La salida puede ser una entrega ya hecha. Su fila sigue en memoria hasta que caduca.
+function nearbyRow(from, pairs) {
+  let nearest = null, distance = 0.15;
+  const rows = new Set(Object.keys(pairs).map((k) => k.split('>')[0]));
+  for (const row of rows) {
+    const km = haversineKm(from, keySpot(row));
+    if (km < distance) { nearest = row; distance = km; }
   }
-  return [...out.values()];
+  return nearest;
 }
 
 /**
@@ -50,7 +31,7 @@ export function wantedPairs(stops, { full = FULL_UP_TO, k = NEIGHBORS, returnToD
  * startMin: minuto del día en que se sale. departAt: Date de salida (para el tráfico).
  * orsKey: clave de openrouteservice. tomtomKey: clave de TomTom. Sin ellas se estima por distancia. live: tráfico de ahora (si no, el previsto).
  * trafficRounds: consultas de tráfico como mucho. Con 0 se reutiliza `hint`, lo que dijo TomTom la última vez
- * ({ perKm, pairs }, devuelto como `traffic`).
+ * (correcciones sobre el tiempo de carretera a la hora del tramo).
  * pairs: tiempos entre paradas ya pedidos ({ "idA@lat,lon>idB@lat,lon": { m, km, at, src } }), en memoria.
  * Son de carretera vacía (sin la hora): el factor de la franja horaria se pone al usarlos.
  * maxAgeMin: antigüedad máxima de esos tiempos para reutilizarlos (las calles no cambian en un día).
@@ -60,64 +41,12 @@ export function wantedPairs(stops, { full = FULL_UP_TO, k = NEIGHBORS, returnToD
  * que no estén (añadidas después) van al final y los ids que ya no existen se ignoran.
  */
 export async function computePlan({ from, stops, depot, startMin, departAt, orsKey, tomtomKey, live, trafficRounds = 3, hint = null, pairs = {}, maxAgeMin = 12 * 60, returnToDepot = true, parking = [], parkedAt = null, fixedOrder = null }) {
-  if (stops.length === 0) return { order: [], legs: [], end: startMin, late: 0, wait: 0, km: 0, pairs: {} };
+  const now = Date.now(), limit = now - maxAgeMin * 60000;
+  const next = Object.fromEntries(Object.entries(pairs).filter(([, p]) => p.src === 'ors' && p.at >= limit));
   const n = stops.length;
+  if (!n) return { order: [], legs: [], end: startMin, late: 0, wait: 0, km: 0, pairs: next };
   const depart = departAt instanceof Date ? departAt : new Date();
-  const now = Date.now();
-  // Nodos: 0 = salida, 1..n = paradas, n+1 = almacén.
-  const fromIsDepot = sameSpot(from, depot);
-  const keys = [fromIsDepot ? nodeKey(depot, 'depot') : null, ...stops.map((s) => nodeKey(s, s.id)), nodeKey(depot, 'depot')];
-  const point = (i) => (i === 0 ? from : i === n + 1 ? depot : stops[i - 1]);
-  const limit = now - maxAgeMin * 60000;
-  const fresh = (k) => { const p = pairs[k]; return p && p.src === 'ors' && p.at >= limit ? p : null; };
-
-  // Lo que ya se sabe (de antes o de ahora) y lo que hay que pedir.
-  const known = new Map(); // "i,j" -> { m, km }
-  const next = {}; // pares que se quedan en memoria para el próximo cálculo
-  let warning, source = 'estimate';
-  if (orsKey) {
-    const want = wantedPairs(stops, { returnToDepot });
-    // Salida: desde el almacén se piden todas (y se quedan para luego). Desde donde estás (en ruta) no se pide
-    // nada: se estima, y la consulta con tráfico de la ruta elegida da luego el tiempo exacto de ese tramo.
-    const fromRow = fromIsDepot ? stops.map((_, i) => [0, i + 1]) : [];
-    const missing = [];
-    for (const [i, j] of [...fromRow, ...want]) {
-      const k = keys[i] && pairKey(keys[i], keys[j]);
-      const hit = k && fresh(k);
-      if (hit) { known.set(`${i},${j}`, hit); next[k] = hit; } else missing.push([i, j]);
-    }
-    try {
-      if (missing.length) {
-        const pts = Array.from({ length: n + 2 }, (_, i) => point(i));
-        const got = await orsMatrix(pts, pts, { key: orsKey, cells: missing });
-        for (const x of got) {
-          const v = { m: x.min, km: x.km, at: now, src: 'ors' };
-          known.set(`${x.i},${x.j}`, v);
-          if (keys[x.i]) next[pairKey(keys[x.i], keys[x.j])] = v;
-        }
-      }
-      source = 'ors';
-    } catch (e) {
-      warning = netWarning(e);
-    }
-  }
-
-  // Minutos por kilómetro en línea recta según ORS, para estimar los pares que no se han pedido.
-  const perKm = calibrate([...known.entries()].map(([ij, v]) => {
-    const [i, j] = ij.split(',').map(Number);
-    return { min: v.m, km: haversineKm(point(i), point(j)) };
-  }));
-  // Lo de ORS es carretera vacía: la hora de salida pone el factor de tráfico de esa franja.
-  const f = trafficFactor(depart);
-  const minutes = (i, j) => {
-    if (i === j) return { m: 0, km: 0 };
-    let hit = known.get(`${i},${j}`);
-    // De una parada al almacén: lo mismo que del almacén a ella, si se sabe (casi siempre es la misma vía).
-    if (!hit && j === n + 1 && fromIsDepot) hit = known.get(`0,${i}`);
-    if (hit) return { m: hit.m * f, km: hit.km };
-    const a = point(i), b = point(j);
-    return { m: perKm ? guess(a, b, perKm) * f : sameSpot(a, b) ? 0 : estimate(a, b) * f, km: haversineKm(a, b) * 1.4 };
-  };
+  const factor = trafficClock(depart, startMin);
 
   // A pie: dentro de un aparcamiento, de la entrega a la furgoneta y de ahí a la siguiente (sin coche);
   // para llegar a él o salir de él, el coche más el paseo entre la furgoneta y la entrega.
@@ -129,15 +58,45 @@ export async function computePlan({ from, stops, depot, startMin, departAt, orsK
   const node = (i) => (i === 0 ? { group: fromG, walk: fromWalk } : i === n + 1 ? { group: -1, walk: 0 } : wp[i - 1]);
   const onFoot = (i, j) => { const a = node(i), b = node(j); return a.group >= 0 && a.group === b.group; };
   const walkOf = (i, j) => node(i).walk + node(j).walk;
-  const travel = (i, j, car) => (onFoot(i, j) ? walkOf(i, j) : car + walkOf(i, j));
 
-  const matrix = Array.from({ length: n + 1 }, (_, i) =>
-    Array.from({ length: n + 1 }, (_, j) => (j === 0 ? 0 : i === j ? 0 : travel(i, j, minutes(i, j).m))));
-  const back = Array.from({ length: n + 1 }, (_, i) => travel(i, n + 1, minutes(i, n + 1).m));
-
+  // 0 = salida, 1..n = entregas, n+1 = almacén. El coche llega al aparcamiento de cada grupo.
+  const points = [from, ...stops, depot].map((p, i) => parking[node(i).group] || p);
+  const fromIsDepot = sameSpot(points[0], depot);
+  const depotKey = nodeKey(depot, 'depot');
+  const keys = [fromIsDepot ? depotKey : nearbyRow(points[0], next) || nearbyRow(points[0], hint?.pairs || {}) || nodeKey(points[0], 'from'),
+    ...stops.map((s, i) => nodeKey(points[i + 1], s.id)), depotKey];
+  const keyOf = (i, j) => pairKey(keys[i], keys[j]);
+  const missing = [];
+  for (let i = fromIsDepot ? 0 : 1; i <= n; i++) {
+    for (let j = 1; j <= n + 1; j++) {
+      if (!sameSpot(points[i], points[j]) && !next[keyOf(i, j)]) missing.push([i, j]);
+    }
+  }
+  let warning;
+  if (orsKey && missing.length) {
+    try {
+      const got = await orsMatrix(points, points, { key: orsKey, cells: missing });
+      for (const { i, j, min, km } of got) next[keyOf(i, j)] = { m: min, km, at: now, src: 'ors' };
+    } catch (e) { warning = netWarning(e); }
+  }
+  // Si el GPS cae cerca de la propia entrega, la diagonal guardada no representa ese pequeño trayecto.
+  const cached = (i, j) => keys[i] === keys[j] && !sameSpot(points[i], points[j]) ? null : next[keyOf(i, j)];
+  const samples = [];
+  for (let i = 0; i <= n; i++) {
+    for (let j = 1; j <= n + 1; j++) {
+      const hit = cached(i, j);
+      if (hit) samples.push({ min: hit.m, km: haversineKm(points[i], points[j]) });
+    }
+  }
+  const scale = calibrate(samples);
+  const base = points.slice(0, -1).map((a, i) => points.map((b, j) =>
+    !j || i === j || onFoot(i, j) ? 0 : cached(i, j)?.m ?? guess(a, b, scale)));
+  const kmOf = (i, j) => cached(i, j)?.km ?? haversineKm(points[i], points[j]) * 1.4;
+  const trafficPairs = { ...hint?.pairs };
   const ctx = {
-    matrix,
-    back,
+    matrix: base,
+    factor,
+    walk: [fromWalk, ...wp.map((p) => p.walk)],
     start: startMin,
     returnTo: returnToDepot,
     // El cliente tiene que poder recibir el pedido entero antes de cerrar, no solo verte llegar: una descarga de
@@ -157,89 +116,83 @@ export async function computePlan({ from, stops, depot, startMin, departAt, orsK
     const listed = [...new Set(fixedOrder)].filter((id) => pos.has(id)).map((id) => pos.get(id));
     fixed = [...listed, ...stops.map((_, i) => i + 1).filter((i) => !listed.includes(i))];
   }
-  const solve = () => (fixed ? evaluateOrder(fixed, ctx) : optimize(ctx));
-  let best = solve();
-
-  // Se piden los tiempos con tráfico de la ruta elegida (una consulta), se corrigen esos tramos
-  // y se vuelve a optimizar; si el orden cambia, se comprueba también el nuevo (máximo 3 consultas).
-  // Si TomTom no responde, se conserva el mejor plan disponible.
-  // Lo que dijo TomTom la última vez (con tráfico): los tramos que se preguntaron van tal cual y los demás se
-  // estiman a la velocidad que había entonces. Así un «Siguiente» no necesita preguntar otra vez.
-  const exact = new Set(); // tramos que ya tienen el tiempo de TomTom con tráfico
-  const trafficPairs = {};
-  let livePerKm = hint?.perKm || null;
-  const usable = (i, j) => i !== j && !onFoot(i, j);
-  if (!known.size && livePerKm) {
-    for (let i = 0; i <= n; i++) {
-      for (let j = 1; j <= n + 1; j++) {
-        if (!usable(i, j)) continue;
-        const t = travel(i, j, guess(point(i), point(j), livePerKm));
-        if (j === n + 1) back[i] = t; else matrix[i][j] = t;
-      }
+  const solve = () => {
+    if (fixed) return evaluateOrder(fixed, ctx);
+    if (Object.keys(trafficPairs).length || !ctx.stops.some((s) => s.windows.length)) return optimize(ctx);
+    // Al elegir un orden sin tráfico medido, deja holgura ante un tramo más lento que la previsión.
+    // Sin carretera conocida, el percentil 90 del cociente real/estimado es aproximadamente 1,25.
+    const allowance = samples.length ? 1.1 : 1.25;
+    const cautious = ctx.matrix.map((row) => row.map((m) => m * allowance));
+    const { order } = optimize({ ...ctx, matrix: cautious, back: cautious.map((row) => row[n + 1]) });
+    return evaluateOrder(order, ctx);
+  };
+  // Cada tramo con su medida de TomTom; los demás, con lo que dicen los medidos de su zona y de su tipo.
+  const legOf = (i, j) => ({ a: points[i], b: points[j], min: base[i][j], km: kmOf(i, j), road: !!cached(i, j) });
+  const applyTraffic = () => {
+    const known = new Map();
+    for (const [k, ratio] of Object.entries(trafficPairs)) {
+      const ends = pairEnds(k);
+      if (!ends) continue;
+      const hit = next[k], [a, b] = ends;
+      known.set(k, { a, b, min: hit?.m ?? guess(a, b, scale), km: hit?.km ?? haversineKm(a, b) * 1.4, road: !!hit, ratio });
     }
-  }
-  for (let i = 0; i <= n && hint?.pairs; i++) {
-    for (let j = 1; j <= n + 1; j++) {
-      const k = keys[i] && pairKey(keys[i], keys[j]);
-      const m = k && hint.pairs[k];
-      if (!(m > 0) || !usable(i, j)) continue;
-      exact.add(`${i},${j}`);
-      trafficPairs[k] = m;
-      if (j === n + 1) back[i] = travel(i, j, m); else matrix[i][j] = travel(i, j, m);
+    const expected = trafficModel([...known.values()]);
+    ctx.matrix = base.map((row, i) => row.map((m, j) => (m ? m * (trafficPairs[keyOf(i, j)] ?? expected(legOf(i, j))) : 0)));
+    ctx.back = ctx.matrix.map((row) => row[n + 1]);
+  };
+  applyTraffic();
+  let best = solve(), checked = null, traffic = false;
+  const seen = new Set();
+  // Minutos que tiene que ahorrar otro orden para medirlo, y para aceptarlo sin medir: lo no medido suele salir
+  // peor de lo previsto, así que al planificar nunca se acepta y en ruta solo para esquivar un atasco claro.
+  const margin = 5, unmeasured = live ? 10 : Infinity;
+  for (let round = 0; tomtomKey && round < trafficRounds; round++) {
+    const order = best.order.join(',');
+    if (seen.has(order)) break;
+    const nodes = [0, ...best.order, ...(returnToDepot ? [n + 1] : [])];
+    const car = [];
+    for (let k = 1; k < nodes.length; k++) {
+      const a = nodes[k - 1], b = nodes[k];
+      if (onFoot(a, b) || sameSpot(points[a], points[b])) continue;
+      const t = (k === 1 ? startMin : best.legs[k - 2].begin + ctx.stops[a - 1].service) + node(a).walk;
+      const m = ctx.matrix[a][b];
+      car.push({ a, b, t, arrive: t + m * factor(t, m) });
     }
+    if (!car.length) break;
+    const pauses = car.map((leg, k) => car[k + 1] ? Math.max(0, Math.round((car[k + 1].t - leg.arrive) * 60)) : 0);
+    const delay = car[0].t - startMin;
+    const at = new Date(+(live ? new Date() : depart) + delay * 60000);
+    let measured;
+    try {
+      measured = await trafficRoute([points[car[0].a], ...car.map(({ b }) => points[b])],
+        { key: tomtomKey, departAt: at, live: live && delay === 0, pauses });
+    } catch (e) { warning = netWarning(e); break; }
+    if (!measured) break;
+    traffic = true;
+    seen.add(order);
+    car.forEach(({ a, b }, k) => {
+      const m = base[a][b];
+      const t = car[0].t + measured[k].elapsedMin;
+      if (m > 0) trafficPairs[keyOf(a, b)] = measured[k].min / (m * factor(t, m));
+    });
+    applyTraffic();
+    const verified = evaluateOrder(best.order, ctx);
+    if (!checked || verified.cost < checked.cost) checked = verified;
+    best = fixed ? verified : solve();
+    if (best.cost + margin >= checked.cost) { best = checked; break; }
   }
-  if (exact.size || (livePerKm && !known.size)) best = solve();
-
-  let traffic = false;
-  if (tomtomKey) {
-    const seen = new Set();
-    for (let round = 0; round < trafficRounds; round++) {
-      const order = best.order.join(',');
-      if (seen.has(order)) break;
-      seen.add(order);
-      const nodes = [0, ...best.order, ...(returnToDepot ? [n + 1] : [])];
-      let legsMin = null;
-      try { legsMin = await trafficLegs(nodes.map(point), { key: tomtomKey, departAt: depart, live }); } catch (e) { warning = netWarning(e); break; }
-      if (!legsMin) break;
-      traffic = true;
-      legsMin.forEach((m, k) => {
-        const a = nodes[k], b = nodes[k + 1];
-        if (onFoot(a, b)) return; // ese tramo se hace andando: el tráfico no cuenta
-        exact.add(`${a},${b}`);
-        if (keys[a]) trafficPairs[pairKey(keys[a], keys[b])] = m;
-        if (b === n + 1) back[a] = travel(a, b, m); else matrix[a][b] = travel(a, b, m);
-      });
-      // Sin matriz de ORS, lo demás era una estimación a ojo: se rehace con los minutos por kilómetro que
-      // acaba de dar TomTom para esta ruta, con el tráfico de esa hora. Así el siguiente intento compara
-      // órdenes con tiempos que se parecen a los de verdad.
-      if (!known.size) {
-        const live = calibrate(legsMin.map((m, k) => ({ min: m, km: haversineKm(point(nodes[k]), point(nodes[k + 1])) })));
-        if (live) livePerKm = live;
-        if (live) {
-          for (let i = 0; i <= n; i++) {
-            for (let j = 1; j <= n + 1; j++) {
-              if (i === j || exact.has(`${i},${j}`) || onFoot(i, j)) continue;
-              const t = travel(i, j, guess(point(i), point(j), live));
-              if (j === n + 1) back[i] = t; else matrix[i][j] = t;
-            }
-          }
-        }
-      }
-      const again = solve();
-      best = again.order.join(',') === order ? evaluateOrder(best.order, ctx) : again;
-    }
-  }
+  if (checked && (seen.has(best.order.join(',')) || best.cost + unmeasured >= checked.cost)) best = checked;
 
   let km = 0, prev = 0;
   const legs = best.legs.map((leg) => {
     const foot = onFoot(prev, leg.node);
-    const d = foot ? { km: 0 } : minutes(prev, leg.node);
+    const distance = foot ? 0 : kmOf(prev, leg.node);
     const walk = walkOf(prev, leg.node);
-    km += d.km || 0;
+    km += distance;
     prev = leg.node;
-    return { id: stops[leg.node - 1].id, arrive: leg.arrive, begin: leg.begin, wait: leg.wait, late: leg.late, drive: leg.drive, walk, foot, km: d.km };
+    return { id: stops[leg.node - 1].id, arrive: leg.arrive, begin: leg.begin, wait: leg.wait, late: leg.late, drive: leg.drive, walk, foot, km: distance };
   });
-  if (returnToDepot && legs.length) km += minutes(prev, n + 1).km || 0;
+  if (returnToDepot && legs.length) km += kmOf(prev, n + 1);
 
   return {
     order: legs.map((l) => l.id),
@@ -248,9 +201,9 @@ export async function computePlan({ from, stops, depot, startMin, departAt, orsK
     late: best.late,
     wait: best.wait,
     km,
-    source: traffic || exact.size ? 'traffic' : source,
+    source: traffic || Object.keys(trafficPairs).length ? 'traffic' : samples.length ? 'ors' : 'estimate',
     // Lo que ha dicho TomTom ahora (con tráfico), para no tener que volver a preguntar en un rato (en memoria).
-    traffic: traffic ? { perKm: livePerKm, pairs: trafficPairs } : null,
+    traffic: traffic ? { pairs: trafficPairs } : null,
     warning,
     live: traffic && !!live,
     computedAt: now,

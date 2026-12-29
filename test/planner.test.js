@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 
-let matrixCalls = [], routeCalls = [], elements = 0, matrixStatus = 200, routeStatus = 200, jam = null;
-const reset = () => { matrixCalls = []; routeCalls = []; elements = 0; matrixStatus = 200; routeStatus = 200; jam = null; };
+let matrixCalls = [], routeCalls = [], routeBodies = [], elements = 0, matrixStatus = 200, routeStatus = 200, jam = null;
+const reset = () => { matrixCalls = []; routeCalls = []; routeBodies = []; elements = 0; matrixStatus = 200; routeStatus = 200; jam = null; };
 const minutesBetween = (a, b) => Math.hypot(a.lat - b.lat, a.lon - b.lon) * 1000;
 globalThis.fetch = async (url, opts = {}) => {
   url = String(url);
@@ -30,6 +30,7 @@ globalThis.fetch = async (url, opts = {}) => {
     assert.match(url, /travelMode=car/);
     assert.match(url, /routeRepresentation=summaryOnly/);
     routeCalls.push(url);
+    routeBodies.push(opts.body && JSON.parse(opts.body));
     if (routeStatus !== 200) return { ok: false, status: routeStatus, json: async () => ({}) };
     const path = url.split('/calculateRoute/')[1].split('/json?')[0];
     const points = path.split(':').map((pair) => {
@@ -44,8 +45,8 @@ globalThis.fetch = async (url, opts = {}) => {
   throw new Error(`URL inesperada: ${url}`);
 };
 
-const { computePlan, fitService, wantedPairs, FULL_UP_TO } = await import('../js/planner.js');
-const { orsMatrix, trafficLegs } = await import('../js/geo.js');
+const { computePlan, fitService } = await import('../js/planner.js');
+const { orsMatrix, trafficLegs, trafficModel, trafficClock } = await import('../js/geo.js');
 const depot = { lat: 41.37, lon: 2.07 };
 const stops = [
   { id: 'a', lat: 41.38, lon: 2.08, windows: [], service: 5 },
@@ -65,13 +66,13 @@ test('ORS calcula la matriz y los pares se reutilizan en memoria', async () => {
   assert.deepEqual(p2.order, p1.order);
 });
 
-test('ORS solo pide las celdas que faltan', async () => {
+test('ORS pide el rectángulo que falta y aprovecha toda la respuesta', async () => {
   reset();
   const pts = [depot, stops[0], stops[1]];
   const got = await orsMatrix(pts, pts, { key: 'ors-company', cells: [[0, 1], [2, 0]] });
   assert.deepEqual(matrixCalls[0].sources, [0, 1]);
   assert.deepEqual(matrixCalls[0].destinations, [2, 0]);
-  assert.deepEqual(got.map(({ i, j }) => [i, j]), [[0, 1], [2, 0]]);
+  assert.deepEqual(got.map(({ i, j }) => [i, j]), [[0, 1], [0, 0], [2, 1], [2, 0]]);
   assert.ok(Math.abs(got[0].min - 14.15) < 0.01);
 });
 
@@ -209,24 +210,28 @@ test('clave mala: el aviso lo dice claro (ORS 401/403 y TomTom 401/403)', async 
   }
 });
 
-test('con muchas paradas solo se piden los pares entre vecinas: mucho menos que todos con todos', async () => {
+test('con 25 paradas se guarda toda la matriz, incluida la vuelta, en una petición', async () => {
   reset();
   const many = Array.from({ length: 25 }, (_, i) => ({ id: `s${i}`, lat: 41.35 + (i % 5) * 0.01, lon: 2.05 + Math.floor(i / 5) * 0.01, windows: [], service: 5 }));
   const p = await computePlan({ ...base, stops: many, trafficRounds: 0 });
   assert.equal(p.order.length, 25);
-  assert.ok(elements < 26 * 26, `${elements} celdas solicitadas`);
-  assert.ok(elements >= 25, 'se piden tiempos de las paradas');
+  assert.equal(elements, 26 * 26);
+  assert.equal(matrixCalls.length, 1);
+  assert.equal(Object.keys(p.pairs).length, 26 * 26);
   const requests = matrixCalls.length;
   await computePlan({ ...base, stops: many, pairs: p.pairs, trafficRounds: 0 });
   assert.equal(matrixCalls.length, requests);
 });
 
-test('los pares pedidos: todos con todos con pocas paradas, vecinas con muchas (wantedPairs)', () => {
-  assert.equal(wantedPairs(stops).length, 2 + 2); // a↔b y las dos al almacén
-  const many = Array.from({ length: FULL_UP_TO + 5 }, (_, i) => ({ lat: 41 + i * 0.01, lon: 2 }));
-  const wanted = wantedPairs(many);
-  assert.ok(wanted.every(([i, j]) => i !== j && i >= 1 && j >= 1));
-  assert.ok(!wanted.some(([i, j]) => i === 1 && j === many.length));
+test('al añadir una parada basta una petición para completar su fila y su columna', async () => {
+  reset();
+  const first = await computePlan({ ...base, stops });
+  const more = [...stops, { ...stops[0], id: 'c', lat: 41.42 }];
+  const plan = await computePlan({ ...base, stops: more, pairs: first.pairs });
+  assert.equal(matrixCalls.length, 2);
+  assert.equal(Object.keys(plan.pairs).length, 16);
+  await computePlan({ ...base, stops: more, pairs: plan.pairs });
+  assert.equal(matrixCalls.length, 2);
 });
 
 test('en ruta, desde donde estás: no se gasta matriz en ese tramo, lo da la consulta con tráfico', async () => {
@@ -326,10 +331,112 @@ test('lo que dijo TomTom se reutiliza: un «Siguiente» sin preguntar mantiene e
   jam = (from, to) => (near(from, depot) && near(to, stops[0]) ? 60 : 5);
   const p1 = await computePlan({ ...base, stops, orsKey: '', tomtomKey: 'tomtom-company', trafficRounds: 2, live: true });
   jam = null;
-  assert.ok(p1.traffic?.perKm > 0 && Object.keys(p1.traffic.pairs).length >= 2);
+  assert.ok(Object.keys(p1.traffic.pairs).length >= 2);
   reset();
   const p2 = await computePlan({ ...base, stops, orsKey: '', tomtomKey: 'tomtom-company', trafficRounds: 0, hint: p1.traffic });
   assert.equal(routeCalls.length, 0);
   assert.deepEqual(p2.order, ['b', 'a']);
   assert.equal(p2.traffic, null);
+});
+
+test('en ruta se conserva la fila de la entrega hecha y se usa a menos de 150 m, incluso sin cuota', async () => {
+  reset();
+  const first = await computePlan({ ...base, stops });
+  const a = stops[0], b = stops[1], key = 'a@41.38000,2.08000>b@41.39000,2.09000';
+  first.pairs[key].m = 37;
+  const from = { ...a, lat: a.lat + 0.001 };
+  const args = { ...base, from, stops: [b], pairs: first.pairs, orsKey: '' };
+  const route = await computePlan(args);
+  const expected = trafficModel([])({ min: 37, km: first.pairs[key].km, road: true });
+  assert.ok(Math.abs(route.legs[0].drive - 37 * 1.1 * expected) < 1e-9);
+  assert.equal(route.pairs[key].m, 37);
+  assert.equal(matrixCalls.length, 1);
+  const far = await computePlan({ ...args, from: { ...a, lat: a.lat + 0.002 } });
+  assert.notEqual(far.legs[0].drive, route.legs[0].drive);
+  first.pairs[key].at = 0;
+  const expired = await computePlan(args);
+  assert.equal(expired.pairs[key], undefined);
+  assert.notEqual(expired.legs[0].drive, route.legs[0].drive);
+});
+
+test('en ruta no se envía la posición actual entre los orígenes que faltan', async () => {
+  reset();
+  const from = { lat: 41.381, lon: 2.081 };
+  await computePlan({ ...base, from, stops });
+  assert.equal(matrixCalls.length, 1);
+  assert.deepEqual(matrixCalls[0].sources.length, stops.length);
+  assert.ok(!matrixCalls[0].locations.some(([lon, lat]) => lon === from.lon && lat === from.lat));
+});
+
+test('TomTom recibe una sola pausa con los paseos, la espera y las dos descargas del mismo aparcamiento', async () => {
+  reset();
+  const group = { lat: 41.385, lon: 2.085, ids: ['a', 'b'] };
+  const args = { ...base, stops: [{ ...stops[0], windows: [[550, 690]] }, stops[1]], parking: [group], fixedOrder: group.ids };
+  const before = await computePlan(args);
+  const route = await computePlan({ ...args, tomtomKey: 'tt', trafficRounds: 1 });
+  assert.equal(routeCalls.length, 1);
+  const path = routeCalls[0].split('/calculateRoute/')[1].split('/json?')[0].split(':');
+  assert.deepEqual(path, [depot, group, depot].map((p) => p.lat.toFixed(6) + ',' + p.lon.toFixed(6)));
+  const [a, b] = before.legs;
+  const carArrival = a.arrive - a.walk;
+  const carDeparture = b.begin + stops[1].service + b.walk - a.walk;
+  assert.deepEqual(routeBodies[0], { legs: [{ routeStop: { pauseTimeInSeconds: Math.round((carDeparture - carArrival) * 60) } }, {}] });
+  assert.ok(route.legs[1].foot);
+  assert.equal(route.legs[1].drive, route.legs[1].walk);
+});
+
+test('la corrección medida vale a otra hora y se nota también en los tramos sin medir', async () => {
+  reset();
+  const args = { ...base, stops, fixedOrder: ['a', 'b'], trafficRounds: 1 };
+  const plain = await computePlan(args);
+  jam = (a, b) => minutesBetween(a, b) * 1.1 * (near(a, depot) ? 5 : 2);
+  const measured = await computePlan({ ...args, tomtomKey: 'tt' });
+  assert.ok(measured.legs[0].drive > 4.9 * plain.legs[0].drive);
+  const rush = { ...args, departAt: new Date('2026-11-03T08:00:00'), trafficRounds: 0 };
+  const at = trafficClock(rush.departAt, rush.startMin);
+  const known = await computePlan({ ...rush, hint: measured.traffic });
+  const road = minutesBetween(depot, stops[0]);
+  assert.ok(Math.abs(known.legs[0].drive / (road * at(rush.startMin, road)) - 5) < 0.05);
+  const without = await computePlan({ ...rush, fixedOrder: ['b', 'a'] });
+  const withHint = await computePlan({ ...rush, fixedOrder: ['b', 'a'], hint: measured.traffic });
+  const rise = withHint.legs[0].drive / without.legs[0].drive;
+  assert.ok(rise > 1.3 && rise < 5, `${rise}`);
+  assert.equal(routeCalls.length, 1);
+});
+
+test('la hora de vuelta prometida es la medida aunque se agoten las consultas', async () => {
+  let seed = 5;
+  const random = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  const errors = [];
+  for (let k = 0; k < 12; k++) {
+    reset();
+    // Cada tramo se desvía a su manera de lo previsto, como en la calle.
+    const own = new Map();
+    const id = (p) => `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+    jam = (a, b) => {
+      const key = `${id(a)}>${id(b)}`;
+      if (!own.has(key)) own.set(key, 0.6 + random() * 0.9);
+      return 1.1 * minutesBetween(a, b) * own.get(key);
+    };
+    const many = Array.from({ length: 10 }, (_, i) => ({ id: `s${i}`, lat: +(41.36 + random() * 0.05).toFixed(4), lon: +(2.05 + random() * 0.05).toFixed(4), windows: [], service: 5 }));
+    const plan = await computePlan({ ...base, departAt: new Date('2026-11-01T03:00:00'), stops: many, tomtomKey: 'tt', trafficRounds: 2 });
+    assert.ok(routeCalls.length <= 2);
+    const tour = [depot, ...plan.order.map((x) => many.find((s) => s.id === x)), depot];
+    const real = tour.slice(1).reduce((t, p, i) => t + jam(tour[i], p), 50);
+    errors.push(Math.abs(plan.end - base.startMin - real));
+  }
+  assert.ok(errors.every((e) => e < 2), errors.map((e) => e.toFixed(1)).join(' '));
+});
+
+test('en ruta, con una consulta, solo cambia a un orden sin comprobar si la mejora prevista compensa', async () => {
+  for (const [extra, expected] of [[2, ['a', 'b']], [25, ['b', 'a']]]) {
+    reset();
+    jam = (a, b) => 1.1 * minutesBetween(a, b) + (near(a, depot) && near(b, stops[0]) ? extra : 0);
+    const plan = await computePlan({ ...base, stops, live: true, tomtomKey: 'tt', trafficRounds: 1 });
+    assert.equal(routeCalls.length, 1);
+    assert.deepEqual(plan.order, expected);
+    // Sin haber salido, siempre se queda con el orden medido.
+    const ahead = await computePlan({ ...base, stops, tomtomKey: 'tt', trafficRounds: 1 });
+    assert.deepEqual(ahead.order, ['a', 'b']);
+  }
 });

@@ -14,7 +14,7 @@ import { parsePortal, readPortalHash, bridgeUrl, portalReaderBody } from './port
 import * as store from './store.js';
 import { watchTextSize, watchBars } from './textsize.js';
 
-export const VERSION = '1.23.0';
+export const VERSION = '1.24.0';
 
 // ---------- Utilidades ----------
 
@@ -329,7 +329,7 @@ const AUTO_PER_DAY = 30;
 const MANUAL_PER_DAY = 40;
 const ORS_PER_DAY = 25;
 const TOMTOM_POINTS_PER_REQUEST = 150;
-const TRAFFIC = new Map(); // fecha -> { at, perKm, pairs }: lo último de TomTom, solo en memoria
+const TRAFFIC = new Map(); // fecha -> { at, pairs }: lo último de TomTom, solo en memoria
 const routesToday = () => (settings().usage?.day === todayIso() ? settings().usage.dayRoutes || 0 : 0);
 const matrixToday = () => (settings().usage?.day === todayIso() ? settings().usage.dayMatrix || 0 : 0);
 function trafficPlan(date, { forced = false, rounds = 1, points = 2 } = {}) {
@@ -1533,6 +1533,7 @@ function setDraftAddress(sh, addr) {
   if (addr === (d.address || '')) return;
   d.address = addr;
   d.lat = null; d.lon = null; d.label = '';
+  sh.approximatePick = false;
   sh.candidates = null; sh.picked = null;
 }
 
@@ -1563,7 +1564,7 @@ async function searchAddress() {
   const q = byName ? sh.draft.name : sh.draft.address;
   if (!q) return toast('Escribe una dirección o el nombre del local');
   const direct = coordsFromText(sh.draft.address);
-  sh.searching = true; sh.candidates = null; renderSheet();
+  sh.searching = true; sh.candidates = null; sh.picked = null; renderSheet();
   let res = null, error = null;
   try {
     res = await geocode(q, { kind: byName ? 'name' : 'address' });
@@ -1587,7 +1588,8 @@ function pickCandidate(sh, i) {
   const c = sh.candidates?.[i];
   if (!c) return;
   sh.picked = i;
-  Object.assign(sh.draft, { lat: c.lat, lon: c.lon, label: c.label, needsCheck: false });
+  sh.approximatePick = !!(c.nearNumber || c.noNumber || c.similarName);
+  Object.assign(sh.draft, { lat: c.lat, lon: c.lon, label: c.label, needsCheck: sh.approximatePick });
 }
 
 function fillFromMemory() {
@@ -1631,8 +1633,8 @@ async function saveStop() {
   const d = sh.draft;
   if (!d.name && !d.address) { toast('Pon al menos el nombre o la dirección'); return false; }
   if (!d.name) d.name = d.address.slice(0, 120);
-  // Quien guarda la ficha ha visto la ubicación que se muestra en ella: se da por revisada.
-  if (located(d)) d.needsCheck = false;
+  // Un punto aproximado recién elegido queda pendiente de comprobar en el reparto.
+  if (located(d)) d.needsCheck = !!sh.approximatePick;
   else if (d.address) {
     // Guardar sin pasar por "buscar": tomo el primer resultado y lo marco para revisar.
     sh.saving = true; renderSheet();
@@ -1699,7 +1701,7 @@ async function optimize({ recalc = false } = {}) {
   render();
   try {
     // Se paran las matrices al llegar al tope del móvil; la ruta sigue con estimaciones calibradas.
-    const plan = await computePlan({ from: s.depot, depot: s.depot, stops, startMin, departAt, orsKey: matrixToday() < ORS_PER_DAY ? orsKey() : '', tomtomKey: tomtomKey(), live, ...trafficPlan(ui.date, { forced: recalc, rounds: 2, points: stops.length + 1 + Number(s.returnToDepot) }), pairs: pairsOf(ui.date), returnToDepot: s.returnToDepot, parking: parkingFor(r), fixedOrder: r.manual || null });
+    const plan = await computePlan({ from: s.depot, depot: s.depot, stops, startMin, departAt, orsKey: matrixToday() < ORS_PER_DAY ? orsKey() : '', tomtomKey: tomtomKey(), live, ...trafficPlan(ui.date, { forced: recalc, rounds: 4, points: stops.length + 1 + Number(s.returnToDepot) }), pairs: pairsOf(ui.date), returnToDepot: s.returnToDepot, parking: parkingFor(r), fixedOrder: r.manual || null });
     keepPairs(ui.date, plan.pairs); delete plan.pairs;
     keepTraffic(ui.date, plan);
     r.plan = plan; r.planSig = signature(r); r.status = 'planned';
@@ -1759,7 +1761,7 @@ async function replanActive(msg, { forced = false } = {}) {
   try {
     const plan = await computePlan({
       // En ruta: se aprovechan las matrices y el tráfico recientes para reducir consultas.
-      from, depot: s.depot, startMin: nowMin(), departAt: new Date(), orsKey: matrixToday() < ORS_PER_DAY ? orsKey() : '', tomtomKey: tomtomKey(), live: true, ...trafficPlan(ui.date, { forced, points: active.length + 1 + Number(s.returnToDepot) }),
+      from, depot: s.depot, startMin: nowMin(), departAt: new Date(), orsKey: matrixToday() < ORS_PER_DAY ? orsKey() : '', tomtomKey: tomtomKey(), live: true, ...trafficPlan(ui.date, { forced, rounds: 2, points: active.length + 1 + Number(s.returnToDepot) }),
       stops: active.map(planStop), pairs: pairsOf(ui.date), returnToDepot: s.returnToDepot, parking, parkedAt, fixedOrder: r.manual || null,
     });
     keepPairs(ui.date, plan.pairs); delete plan.pairs;

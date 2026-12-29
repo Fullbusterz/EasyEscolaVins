@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { optimize, bruteForce, evaluate, serviceStart } from '../js/solver.js';
+import { optimize, bruteForce, evaluate, greedy, serviceStart } from '../js/solver.js';
 
 function rand(seed) { let a = seed; return () => ((a = (a * 1103515245 + 12345) % 2147483648) / 2147483648); }
 
@@ -130,4 +130,27 @@ test('esperar parado cuesta más que conducir, pero la vuelta pronto manda sobre
   const r = optimize({ matrix: D, back: D.map((row) => row[0]), stops, start: 450, returnTo: true });
   assert.deepEqual(r.order, [1, 2]);
   assert.equal(r.wait, 0);
+});
+
+test('el voraz, los prefijos de la búsqueda y el horario evalúan el mismo recorrido con tráfico y paseos', () => {
+  // A abre tarde. Tras la espera cambia el tráfico: el paseo de vuelta a la furgoneta
+  // cuenta para la hora de arrancar, pero los minutos a pie no se multiplican.
+  const ctx = { matrix: [[0, 3, 5, 15], [0, 0, 2, 4], [0, 2, 0, 1], [0, 1, 4, 0]],
+    stops: [{ windows: [[90, 100]], service: 20 }, { windows: [[0, 100]], service: 5 }, { windows: [[0, 100]], service: 3 }],
+    start: 50, back: [0, 10, 4, 3], walk: [2, 3, 0, 1], factor: (t) => 1 + t / 100 };
+  const expected = [2, 3, 1];
+  assert.deepEqual(greedy(ctx), expected);
+  const route = evaluate(expected, ctx);
+  const first = 5 * ctx.factor(52) + 2;
+  const second = ctx.factor(50 + first + 5) + 1;
+  const third = ctx.factor(50 + first + 5 + second + 3 + 1) + 4;
+  assert.deepEqual(route.legs.map((l) => l.drive), [first, second, third]);
+  assert.equal(route.end, 110 + 10 * ctx.factor(113) + 3);
+  assert.deepEqual(bruteForce(ctx), { order: expected, ...route });
+  for (const ret of [false, true]) {
+    const data = { ...instance(9, 7919), returnTo: ret, factor: ctx.factor, walk: [1, 0, 2, 0, 1, 2, 0, 3, 0, 1] };
+    const exact = bruteForce(data), annealed = optimize(data);
+    assert.deepEqual(annealed.order, exact.order);
+    assert.equal(annealed.cost, evaluate(exact.order, data).cost);
+  }
 });

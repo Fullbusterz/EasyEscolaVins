@@ -14,6 +14,17 @@ const WAIT = 0.15;
 // hay forma de evitar caiga al final de la ruta y no en medio, parado con entregas por hacer.
 const EARLY = 0.01;
 
+// El paseo de vuelta a la furgoneta va antes de arrancar y el de la entrega después de aparcar.
+function travelAt(ctx, base, from, to, t) {
+  if (!ctx.factor) return base;
+  const before = ctx.walk?.[from] || 0;
+  return base * ctx.factor(t + before, base) + before + (ctx.walk?.[to] || 0);
+}
+
+function routeCost(elapsed, late, drive, wait, early) {
+  return late * LATE_PENALTY + elapsed + DRIVE * drive + WAIT * wait + EARLY * early;
+}
+
 // Recorre un orden y devuelve horarios, esperas y retrasos.
 export function evaluate(order, ctx) {
   const { matrix, stops, start, returnTo } = ctx;
@@ -25,22 +36,22 @@ export function evaluate(order, ctx) {
   const legs = [];
   for (const i of order) {
     const s = stops[i - 1];
-    const arrive = t + matrix[prev][i];
+    const d = travelAt(ctx, matrix[prev][i], prev, i, t), arrive = t + d;
     const { begin, lateBy } = serviceStart(arrive, s.windows);
     wait += begin - arrive;
     early += begin - start;
     late += lateBy;
-    legs.push({ node: i, arrive, begin, wait: begin - arrive, late: lateBy, drive: matrix[prev][i] });
+    legs.push({ node: i, arrive, begin, wait: begin - arrive, late: lateBy, drive: d });
     t = begin + (s.service ?? 0);
     prev = i;
   }
   // back[i] = minutos del nodo i al almacén, cuando el punto de salida no es el almacén (p. ej. tras una entrega)
-  const back = returnTo !== false && order.length ? (ctx.back ? ctx.back[prev] : matrix[prev][0]) : 0;
+  const back = returnTo !== false && order.length ? travelAt(ctx, ctx.back ? ctx.back[prev] : matrix[prev][0], prev, -1, t) : 0;
   const end = t + back;
   const drive = legs.reduce((s, l) => s + l.drive, 0) + back;
   // Primero no llegar tarde, luego acabar antes; a igual hora de fin, menos esperas parado, menos
   // conducción y entregas más pronto.
-  const cost = late * LATE_PENALTY + (end - start) + DRIVE * drive + WAIT * wait + EARLY * early;
+  const cost = routeCost(end - start, late, drive, wait, early);
   return { legs, end, late, wait, drive, cost };
 }
 
@@ -78,20 +89,20 @@ function prepare(ctx) {
   for (let i = 0; i < N; i++) back[i] = ret ? (ctx.back ? ctx.back[i] : matrix[i][0]) : 0;
   // con tiempos no negativos el coste parcial es cota inferior del final y se puede podar
   const nonneg = M.every((v) => v >= 0) && svc.every((v) => v >= 0) && back.every((v) => v >= 0);
-  return { n, N, M, wo, wOpen, wClose, svc, back, start, nonneg };
+  return { n, N, M, wo, wOpen, wClose, svc, back, start, nonneg, ret, factor: ctx.factor, walk: ctx.walk };
 }
 
 // Estado de ruta por posición k: hora al acabar la parada k-1 (T[0] = salida) y acumulados de retraso,
-// conducción y W = coste blando (WAIT·espera + EARLY·minutos desde la salida hasta cada entrega).
-const makeState = (n) => ({ T: new Float64Array(n + 1), L: new Float64Array(n + 1), W: new Float64Array(n + 1), D: new Float64Array(n + 1) });
+// conducción, espera y minutos desde la salida hasta cada entrega.
+const makeState = (n) => ({ T: new Float64Array(n + 1), L: new Float64Array(n + 1), W: new Float64Array(n + 1), E: new Float64Array(n + 1), D: new Float64Array(n + 1) });
 
 // Coste de o[] reaprovechando el estado S hasta la posición a; escribe el resto en X (puede ser el mismo S).
 // Si el coste parcial ya supera limit devuelve Infinity sin acabar (solo válido con tiempos no negativos).
-function tail(P, o, a, S, X, limit) {
+function tail(P, o, a, S, X, limit, end = P.n) {
   const { n, N, M, wo, wOpen, wClose, svc, back, start } = P;
-  let t = S.T[a], late = S.L[a], wait = S.W[a], drive = S.D[a], prev = a ? o[a - 1] : 0;
-  for (let k = a; k < n; k++) {
-    const i = o[k], d = M[prev * N + i], arrive = t + d;
+  let t = S.T[a], late = S.L[a], wait = S.W[a], early = S.E[a], drive = S.D[a], prev = a ? o[a - 1] : 0;
+  for (let k = a; k < end; k++) {
+    const i = o[k], d = travelAt(P, M[prev * N + i], prev, i, t), arrive = t + d;
     drive += d;
     let begin = arrive;
     const w1 = wo[i + 1];
@@ -101,17 +112,18 @@ function tail(P, o, a, S, X, limit) {
       if (q < w1) { if (wOpen[q] > arrive) begin = wOpen[q]; }
       else late += arrive - wClose[w1 - 1];
     }
-    wait += WAIT * (begin - arrive) + EARLY * (begin - start);
+    wait += begin - arrive;
+    early += begin - start;
     t = begin + svc[i];
     prev = i;
-    X.T[k + 1] = t; X.L[k + 1] = late; X.W[k + 1] = wait; X.D[k + 1] = drive;
-    if (late * LATE_PENALTY + (t - start) + DRIVE * drive + wait > limit) return Infinity;
+    X.T[k + 1] = t; X.L[k + 1] = late; X.W[k + 1] = wait; X.E[k + 1] = early; X.D[k + 1] = drive;
+    if (routeCost(t - start, late, drive, wait, early) > limit) return Infinity;
   }
-  const b = n ? back[prev] : 0;
-  return late * LATE_PENALTY + (t + b - start) + DRIVE * (drive + b) + wait;
+  const b = n && end === n && P.ret ? travelAt(P, back[prev], prev, -1, t) : 0;
+  return routeCost(t + b - start, late, drive + b, wait, early);
 }
 
-function fullCost(P, o, S) { S.T[0] = P.start; S.L[0] = S.W[0] = S.D[0] = 0; return tail(P, o, 0, S, S, Infinity); }
+function fullCost(P, o, S) { S.T[0] = P.start; S.L[0] = S.W[0] = S.E[0] = S.D[0] = 0; return tail(P, o, 0, S, S, Infinity); }
 
 // Búsqueda exhaustiva en orden lexicográfico (el mismo que el generador de permutaciones de antes),
 // con estado incremental por prefijo y poda por cota: mismo resultado, mucho más rápida.
@@ -121,30 +133,16 @@ export function bruteForce(ctx) {
   const S = makeState(n), o = new Int32Array(n), used = new Uint8Array(N + 1);
   S.T[0] = P.start;
   let best = null, bestC = Infinity;
-  const { M, wo, wOpen, wClose, svc, back, start, nonneg } = P;
   const dfs = (k) => {
-    const prev = k ? o[k - 1] : 0;
     for (let i = 1; i <= n; i++) {
       if (used[i]) continue;
-      // un paso de tail() a mano para no recorrer el prefijo otra vez
-      const d = M[prev * N + i], arrive = S.T[k] + d;
-      let begin = arrive, late = S.L[k];
-      const w1 = wo[i + 1];
-      let q = wo[i];
-      if (w1 > q) {
-        while (q < w1 && arrive > wClose[q]) q++;
-        if (q < w1) { if (wOpen[q] > arrive) begin = wOpen[q]; }
-        else late += arrive - wClose[w1 - 1];
-      }
-      const t = begin + svc[i], wait = S.W[k] + WAIT * (begin - arrive) + EARLY * (begin - start), drive = S.D[k] + d;
-      if (nonneg && late * LATE_PENALTY + (t - start) + DRIVE * drive + wait >= bestC) continue;
       o[k] = i;
+      const c = tail(P, o, k, S, S, P.nonneg ? bestC : Infinity, k + 1);
+      if (P.nonneg && c >= bestC) continue;
       if (k === n - 1) {
-        const b = back[i], c = late * LATE_PENALTY + (t + b - start) + DRIVE * (drive + b) + wait;
         if (c < bestC) { bestC = c; best = Array.from(o); }
         continue;
       }
-      S.T[k + 1] = t; S.L[k + 1] = late; S.W[k + 1] = wait; S.D[k + 1] = drive;
       used[i] = 1; dfs(k + 1); used[i] = 0;
     }
   };
@@ -165,25 +163,23 @@ function rng(seed) {
 }
 
 // Construcción voraz: siempre la parada que antes se puede empezar a atender, priorizando las que cierran antes.
-function greedy(ctx) {
+export function greedy(ctx) {
   const left = new Set(ctx.stops.map((_, i) => i + 1));
   const order = [];
   let t = ctx.start;
   let prev = 0;
   while (left.size) {
     let pick = null;
-    let pickScore = Infinity;
+    let pickScore = Infinity, pickEnd = t;
     for (const i of left) {
       const s = ctx.stops[i - 1];
-      const arrive = t + ctx.matrix[prev][i];
+      const arrive = t + travelAt(ctx, ctx.matrix[prev][i], prev, i, t);
       const { begin, lateBy } = serviceStart(arrive, s.windows);
       const closes = s.windows?.length ? Math.max(...s.windows.map((w) => w[1])) : 24 * 60;
       const score = lateBy * LATE_PENALTY + begin + (closes - begin) * 0.05;
-      if (score < pickScore) { pickScore = score; pick = i; }
+      if (score < pickScore) { pickScore = score; pick = i; pickEnd = begin + (s.service ?? 0); }
     }
-    const s = ctx.stops[pick - 1];
-    const { begin } = serviceStart(t + ctx.matrix[prev][pick], s.windows);
-    t = begin + (s.service ?? 0);
+    t = pickEnd;
     prev = pick;
     order.push(pick);
     left.delete(pick);
@@ -202,12 +198,11 @@ function reverse(o, a, b) { for (; a < b; a++, b--) { const x = o[a]; o[a] = o[b
 
 // Recocido simulado desde init. Solo se reevalúa desde la primera posición que cambia,
 // y el umbral de aceptación se sortea antes para cortar la evaluación en cuanto se pasa.
-function anneal(P, init, rand, iters, S, X) {
+function anneal(P, init, rand, iters, S, X, temp) {
   const n = P.n, cur = Int32Array.from(init);
   let curC = fullCost(P, cur, S);
   const best = cur.slice();
   let bestC = curC;
-  let temp = 30;
   const cool = Math.pow(0.05 / temp, 1 / iters);
   const prune = P.nonneg;
   for (let k = 0; k < iters; k++, temp *= cool) {
@@ -223,7 +218,7 @@ function anneal(P, init, rand, iters, S, X) {
     const limit = curC - temp * Math.log(rand());
     const c = tail(P, cur, a, S, X, prune ? limit : Infinity);
     if (c <= limit) {
-      for (let q = a + 1; q <= n; q++) { S.T[q] = X.T[q]; S.L[q] = X.L[q]; S.W[q] = X.W[q]; S.D[q] = X.D[q]; }
+      for (let q = a + 1; q <= n; q++) { S.T[q] = X.T[q]; S.L[q] = X.L[q]; S.W[q] = X.W[q]; S.E[q] = X.E[q]; S.D[q] = X.D[q]; }
       curC = c;
       if (c < bestC) { bestC = c; best.set(cur); }
     } else if (move < 0.4) relocate(cur, j, i);
@@ -243,7 +238,7 @@ function polish(P, order, S, X) {
     const c = tail(P, C, a, S, X, limitOf());
     if (!(c < curC - 1e-9)) return false;
     cur.set(C); curC = c;
-    for (let q = a + 1; q <= n; q++) { S.T[q] = X.T[q]; S.L[q] = X.L[q]; S.W[q] = X.W[q]; S.D[q] = X.D[q]; }
+    for (let q = a + 1; q <= n; q++) { S.T[q] = X.T[q]; S.L[q] = X.L[q]; S.W[q] = X.W[q]; S.E[q] = X.E[q]; S.D[q] = X.D[q]; }
     return true;
   };
   let improved = true;
@@ -301,17 +296,19 @@ export function optimize(ctx, opts = {}) {
   const P = prepare(ctx), S = makeState(n), X = makeState(n);
   const seed = opts.seed ?? 12345;
   // Más arranques cuando son baratos: con las rutas normales (10–25 paradas) caben de sobra.
-  const restarts = opts.restarts ?? (n <= 20 ? 32 : n <= 30 ? 24 : 16);
+  const restarts = opts.restarts ?? (n <= 20 ? 32 : 16);
   const iters = opts.iterations ?? Math.min(60000, 1500 * n);
-  const budget = opts.budgetMs ?? 700;
+  // En un ordenador sobra tiempo para todos los arranques; en un móvil lento, la pantalla no puede quedarse parada.
+  const budget = opts.budgetMs ?? 1200;
   const g = greedy(ctx);
   let best = null, bestC = Infinity;
   for (let r = 0; r < restarts; r++) {
     // al menos dos arranques; después, solo si cabe otro en el presupuesto al ritmo medio hasta ahora
     if (r >= 2 && now() - t0 + (now() - t0) / r > budget) break;
     const rand = rng(seed + Math.imul(r, 0x9e3779b9));
-    const init = r === 0 ? g : shuffle(g, rand, Math.ceil(n / 3));
-    const sa = anneal(P, init, rand, iters, S, X);
+    // Alterna un arranque nuevo con una perturbación corta del mejor orden encontrado.
+    const init = r === 0 ? g : r % 3 === 0 ? shuffle(g, rand, Math.ceil(n / 3)) : shuffle(best, rand, Math.min(6, Math.ceil(n / 3)));
+    const sa = anneal(P, init, rand, iters, S, X, r === 0 ? 30 : 10);
     const loc = polish(P, sa.order, S, X);
     if (loc.cost < bestC) { bestC = loc.cost; best = loc.order; }
   }

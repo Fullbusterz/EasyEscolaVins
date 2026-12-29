@@ -42,33 +42,130 @@ export function coordsFromText(text) {
 
 // ---------- Búsqueda de direcciones ----------
 
-const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/^(l'|el |la )/, '').replace(/[^a-z0-9]+/g, ' ').trim();
+const fold = (s) => String(s || '').toLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[^a-z0-9]+/g, ' ').trim();
 
-// Los nombres oficiales están en catalán: "Calle Mayor, Esplugas" no lo encuentra, "Carrer Major, Esplugues" sí.
-const TYPE_ES_CA = [
-  [/^(c\/|c\.|cl\.|calle)\s*/i, 'Carrer '], [/^(avda\.?|avenida|av\.|av(?=\s))\s*/i, 'Avinguda '], [/^(paseo|pg\.|pº)\s*/i, 'Passeig '],
-  [/^(plaza|pl\.|pza\.?)\s*/i, 'Plaça '], [/^(rbla\.)\s*/i, 'Rambla '], [/^(ctra\.?)\s*/i, 'Carretera '], [/^(trav\.|travesera)\s*/i, 'Travessera '],
-  [/^(ptge\.|pasaje)\s*/i, 'Passatge '], [/^plazoleta\s*/i, 'Placeta '],
+const ROAD_TYPES = [
+  ['Carrer', 'calle|cl|cr|c/|c'], ['Avinguda', 'avenida|avgda|avda|av'],
+  ['Passeig', 'paseo|pseo|pso|pg|p\\.?[º°]'], ['Plaça', 'plaza|plza|pza|pça|pl'],
+  ['Rambla', 'rbla'], ['Ronda', 'rda'], ['Carretera', 'ctra|crta'],
+  ['Travessera', 'travesera|travesía|trav'], ['Passatge', 'pasaje|ptge|psje|pje'],
+  ['Camí', 'camino|cami|cno'], ['Baixada', 'bajada|bda'], ['Carreró', 'callejón|carrero'],
+  ['Polígon industrial', 'pol[ií]gono(?: industrial)?|pol\\.?\\s*ind'], ['Placeta', 'plazoleta'],
+].map(([name, aliases]) => [name, new RegExp('^(?:' + aliases + '|' + name + ')(?:\\.\\s*|\\s+|$|(?<=/))', 'iu')]);
+
+function roadType(s) {
+  if (/^C[ -]\d/i.test(s)) return null;
+  return ROAD_TYPES.find(([, re]) => re.test(s));
+}
+
+// La primera forma castellana de cada grupo sirve también para probar el nombre en el callejero.
+const WORD_PAIRS = [
+  ['Sant', 'San'], ['Josep', 'José'], ['Joan', 'Juan'], ['Jaume', 'Jaime'], ['Vicenç', 'Vicente'],
+  ['Pere', 'Pedro'], ['Pau', 'Paz'], ['Pau', 'Pablo'], ['Antoni', 'Antonio'], ['Francesc', 'Francisco'], ['Andreu', 'Andrés'],
+  ['Esteve', 'Esteban'], ['Llorenç', 'Lorenzo'], ['Jordi', 'Jorge'], ['Adrià', 'Adrián'], ['Quirze', 'Quirico'],
+  ['Boi', 'Baudilio'], ['Genís', 'Ginés'], ['Hilari', 'Hilario'], ['Miquel', 'Miguel'], ['Lluís', 'Luis'],
+  ['Carles', 'Carlos'], ['Nou', 'Nuevo'], ['Nova', 'Nueva'], ['Major', 'Mayor'], ['Església', 'Iglesia'],
+  ['Creu', 'Cruz'], ['Mestre', 'Maestro'], ['Doctor', 'Dr'], ['Catalunya', 'Cataluña'], ['Espanya', 'España'],
+  ['Indústria', 'Industria'], ['Estació', 'Estación'], ['Constitució', 'Constitución'], ['Independència', 'Independencia'],
+  ['Rei', 'Rey'], ['Vilafranca', 'Villafranca'], ['Vilanova', 'Villanueva'], ['Geltrú', 'Geltrú'],
+  ['Vallès', 'Vallés'], ['Penedès', 'Panadés', 'Penedés'], ['Besòs', 'Besós'], ['Llavaneres', 'Llavaneras'],
+  ['Ribes', 'Ribas'], ['Faust', 'Fausto'], ['Aragó', 'Aragón'], ['Saragossa', 'Zaragoza'], ['Setembre', 'Septiembre'],
+  ['Girona', 'Gerona'], ['Lleida', 'Lérida'], ['Terrassa', 'Tarrasa'], ['Cerdanyola', 'Sardañola'],
+  ['Montcada', 'Moncada'], ['Vilassar', 'Vilasar'], ['Esplugues', 'Esplugas'], ['Romà', 'Román'], ['i', 'y'],
+  // Calles de Barcelona y alrededores que en catalán no se parecen lo bastante.
+  ['Consell', 'Consejo'], ['Cent', 'Ciento', 'Cien'], ['Paral·lel', 'Paralelo', 'Paralel', 'Parallel'], ['Coberta', 'Cubierta'],
+  ['Rosselló', 'Rosellón'], ['Sardenya', 'Cerdeña'], ['Llúria', 'Lauria'], ['Enric', 'Enrique'], ['Comte', 'Conde'],
+  ['Urgell', 'Urgel'], ['Almogàvers', 'Almogávares'], ['Guipúscoa', 'Guipúzcoa'], ['Universitat', 'Universidad'],
+  ['Ferran', 'Fernando'], ['Abat', 'Abad'], ['Maig', 'Mayo'], ['Mossèn', 'Mosén'], ['Jacint', 'Cinto'], ['Jacint', 'Jacinto'],
+  ['Verge', 'Virgen'], ['Caterina', 'Catalina'], ['Catòlics', 'Católicos'], ['Vila', 'Villa'], ['Escola', 'Escuela'], ['Escoles', 'Escuelas'], ['Font', 'Fuente'],
+  ['Molí', 'Molino'], ['Pont', 'Puente'], ['Porta', 'Puerta'], ['Port', 'Puerto'], ['Platja', 'Playa'], ['Bosc', 'Bosque'],
+  ['Pi', 'Pino'], ['Pins', 'Pinos'], ['Castell', 'Castillo'], ['Ajuntament', 'Ayuntamiento'], ['Mercat', 'Mercado'],
+  ['Llibertat', 'Libertad'], ['Nord', 'Norte'], ['Sud', 'Sur'], ['Cristòfol', 'Cristóbal'], ['Bartomeu', 'Bartolomé'],
+  ['Ignasi', 'Ignacio'], ['Marc', 'Marcos'], ['Lluc', 'Lucas'], ['Bisbe', 'Obispo'], ['Reis', 'Reyes'], ['Duc', 'Duque'],
+  ['Illa', 'Isla'], ['Riu', 'Río'], ['Horta', 'Huerta'], ['Vell', 'Viejo'], ['Vella', 'Vieja'], ['Eloi', 'Eloy'],
+  // Nombres de calle frecuentes en la zona, según OpenStreetMap.
+  ['Just', 'Justo'], ['Pelai', 'Pelayo'], ['Frederic', 'Federico'], ['Benet', 'Benito'], ['Guillem', 'Guillermo'],
+  ['Canonge', 'Canónigo'], ['Roc', 'Roque'], ['Alexandre', 'Alejandro'], ['Lleó', 'León'], ['Remei', 'Remedio'],
+  ['Trinitat', 'Trinidad'], ['Xavier', 'Javier'], ['Gaietà', 'Cayetano'], ['Pius', 'Pío'], ['Neus', 'Nieves'],
+  ['Climent', 'Clemente'], ['Príncep', 'Príncipe'], ['Rossend', 'Rosendo'], ['Elionor', 'Leonor'], ['Mercè', 'Mercedes'],
+  ['Lluïsa', 'Luisa'], ['Domènec', 'Domingo'], ['Oleguer', 'Olegario'], ['Sadurní', 'Saturnino'], ['Bernat', 'Bernardo'],
+  ['Pompeu', 'Pompeyo'], ['Roser', 'Rosario'], ['Assumpció', 'Asunción'], ['Helena', 'Elena'], ['Llúcia', 'Lucía'],
+  ['Anna', 'Ana'], ['Agnès', 'Inés'], ['Martí', 'Martín'], ['Comtessa', 'Condesa'], ['Cavaller', 'Caballero'],
+  ['Germà', 'Hermano'], ['Germans', 'Hermanos'], ['Germanes', 'Hermanas'], ['Mare', 'Madre'], ['Pare', 'Padre'],
+  ['Déu', 'Dios'], ['Metge', 'Médico'], ['Enginyer', 'Ingeniero'], ['Mestra', 'Maestra'], ['Teixidor', 'Tejedor'],
+  ['Teixidors', 'Tejedores'], ['Vinya', 'Viña'], ['Vinyes', 'Viñas'], ['Racó', 'Rincón'], ['Forn', 'Horno'],
+  ['Cementiri', 'Cementerio'], ['Cova', 'Cueva'], ['Ebre', 'Ebro'], ['Muntanya', 'Montaña'], ['Pedra', 'Piedra'],
+  ['Camp', 'Campo'], ['Hort', 'Huerto'], ['Horts', 'Huertos'], ['Pou', 'Pozo'], ['Pati', 'Patio'], ['Aigua', 'Agua'],
+  ['Aigües', 'Aguas'], ['Fonts', 'Fuentes'], ['Llevant', 'Levante'], ['Est', 'Este'], ['Gener', 'Enero'], ['Març', 'Marzo'],
+  ['Juny', 'Junio'], ['Desembre', 'Diciembre'], ['Vent', 'Viento'], ['Vents', 'Vientos'], ['Lluna', 'Luna'],
+  ['Llum', 'Luz'], ['Migdia', 'Mediodía'], ['Oms', 'Olmos'], ['Roure', 'Roble'], ['Roures', 'Robles'], ['Alzina', 'Encina'],
+  ['Alzines', 'Encinas'], ['Olivera', 'Olivo'], ['Oliveres', 'Olivos'], ['Ametller', 'Almendro'],
+  ['Ametllers', 'Almendros'], ['Castanyer', 'Castaño'], ['Castanyers', 'Castaños'], ['Garrofer', 'Algarrobo'],
+  ['Garrofers', 'Algarrobos'], ['Taronger', 'Naranjo'], ['Tarongers', 'Naranjos'], ['Cirerer', 'Cerezo'],
+  ['Cirerers', 'Cerezos'], ['Xiprer', 'Ciprés'], ['Xiprers', 'Cipreses'], ['Figuera', 'Higuera'], ['Ocells', 'Pájaros'],
+  ['Rossinyol', 'Ruiseñor'], ['Oreneta', 'Golondrina'], ['Orenetes', 'Golondrinas'], ['Cavall', 'Caballo'],
+  ['Illes', 'Islas'], ['Monestir', 'Monasterio'], ['Castells', 'Castillos'], ['Generalitat', 'Generalidad'],
+  ['Treball', 'Trabajo'], ['Escorxador', 'Matadero'], ['Drassanes', 'Atarazanas'], ['Far', 'Faro'], ['Rellotge', 'Reloj'],
+  ['Safareig', 'Lavadero'], ['Safareigs', 'Lavaderos'], ['Jocs', 'Juegos'], ['Esport', 'Deporte'], ['Esports', 'Deportes'],
+  ['Joventut', 'Juventud'], ['Ciutat', 'Ciudad'], ['Poble', 'Pueblo'], ['Nostra', 'Nuestra'], ['Senyora', 'Señora'], ['Reial', 'Real'],
+  ['Llarga', 'Larga'], ['Xica', 'Chica'], ['Antic', 'Antiguo'], ['Baix', 'Bajo'], ['Mig', 'Medio'], ['Ferro', 'Hierro'],
+  ['Conca', 'Cuenca'], ['Osca', 'Huesca'], ['Terol', 'Teruel'], ['Alacant', 'Alicante'], ['Eivissa', 'Ibiza'],
+  ['Biscaia', 'Vizcaya'], ['Anglaterra', 'Inglaterra'], ['Xile', 'Chile'], ['Equador', 'Ecuador'], ['Vic', 'Vich'],
 ];
-const TOWN_ES_CA = {
-  'san juan despi': 'Sant Joan Despí', 'cornella': 'Cornellà de Llobregat', 'hospitalet': "L'Hospitalet de Llobregat",
-  'hospitalet de llobregat': "L'Hospitalet de Llobregat", 'san feliu': 'Sant Feliu de Llobregat', 'san feliu de llobregat': 'Sant Feliu de Llobregat',
-  'esplugas': 'Esplugues de Llobregat', 'esplugas de llobregat': 'Esplugues de Llobregat', 'prat': 'El Prat de Llobregat',
-  'san boi': 'Sant Boi de Llobregat', 'san baudilio de llobregat': 'Sant Boi de Llobregat', 'molins de rey': 'Molins de Rei',
-  'gava': 'Gavà', 'san just': 'Sant Just Desvern', 'san just desvern': 'Sant Just Desvern', 'san vicente dels horts': 'Sant Vicenç dels Horts',
-  'castelldefels': 'Castelldefels', 'viladecans': 'Viladecans', 'santa coloma de cervello': 'Santa Coloma de Cervelló',
-  'pallejà': 'Pallejà', 'palleja': 'Pallejà', 'badalona': 'Badalona', 'barcelona': 'Barcelona',
-};
+const TO_CA = new Map(), TO_ES = new Map();
+for (const [ca, es, ...others] of WORD_PAIRS) {
+  for (const word of [ca, es, ...others]) {
+    TO_CA.set(fold(word), ca);
+    TO_ES.set(fold(word), es);
+  }
+}
+
+function translate(s, dict) {
+  const name = dict === TO_CA ? s.replace(/\bde los\b/gi, 'dels').replace(/\bde las\b/gi, 'de les')
+    : s.replace(/\bdels\b/gi, 'de los').replace(/\bde les\b/gi, 'de las');
+  return name.replace(/\p{L}+/gu, (word) => dict.get(fold(word)) ?? word);
+}
+// En L'Hospitalet, el callejero la llama «Avinguda Granvia de l'Hospitalet».
+const canonical = (s) => fold(translate(s || '', TO_CA)).replace(/\bgranvia(?: de l hospitalet)?\b/, 'gran via')
+  // «Virgen de Montserrat» es «Mare de Déu de Montserrat».
+  .replace(/\b(?:mare de deu|nostra senyora)\b/, 'verge');
+const townKey = (s) => canonical(s).replace(/^(?:l|el|la|els|les) /, '');
+
+const TOWN_ES_CA = new Map();
+// Se conserva la forma corta cuando puede corresponder a más de un municipio.
+for (const [town, ...aliases] of [
+  ['Sant Joan Despí'], ['Cornellà de Llobregat', 'Cornellà'], ["L'Hospitalet de Llobregat", 'Hospitalet'],
+  ['Sant Feliu de Llobregat', 'San Feliu'], ['Esplugues de Llobregat', 'Esplugas'], ['El Prat de Llobregat', 'Prat'],
+  ['Sant Boi de Llobregat', 'Sant Boi'], ['Molins de Rei', 'Molins'], ['Gavà'], ['Sant Just Desvern', 'San Just'],
+  ['Sant Vicenç dels Horts'], ['Castelldefels'], ['Viladecans'], ['Santa Coloma de Cervelló'], ['Pallejà'],
+  ['Badalona'], ['Barcelona'], ['Sant Cugat del Vallès'], ['Sant Celoni'], ['Vilafranca del Penedès'],
+  ['Sant Adrià de Besòs'], ['Sant Andreu de la Barca'], ['Sant Andreu de Llavaneres'], ['Vilanova i la Geltrú', 'Villanueva y Geltrú'],
+  ['Sant Quirze del Vallès'], ['Sant Fost de Campsentelles', 'San Fausto', 'Sant Faust de Campsentelles'],
+  ['Sant Pere de Ribes'], ["Sant Sadurní d'Anoia", 'San Sadurní'], ['Terrassa'], ['Cerdanyola del Vallès', 'Sardañola'],
+  ['Montcada i Reixac', 'Moncada'], ['Mollet del Vallès', 'Mollet'], ['Granollers'], ['El Masnou'], ['Premià'],
+  ['Vilassar'], ['Rubí'], ['Ripollet'], ['Barberà del Vallès', 'Barberá'], ['Santa Perpètua de Mogoda', 'Santa Perpetua'],
+  ['Parets del Vallès', 'Parets'], ['Martorell'], ['Olesa de Montserrat', 'Olesa'], ['Esparreguera', 'Esparraguera'],
+  ['Abrera'], ['Girona'], ['Lleida'], ['Premià de Mar'], ['Premià de Dalt'], ['Vilassar de Mar'], ['Vilassar de Dalt'],
+]) {
+  for (const name of [town, ...aliases]) TOWN_ES_CA.set(townKey(name), town);
+}
 
 // Lo que es del local y no del portal: los buscadores no lo entienden y no devuelven nada.
-const LOCAL_WORDS = String.raw`(?:local|loc\.|bajos|baixos|bjos?\.?|bxs\.?|tienda|botiga|planta|piso|pis|esc\.?|escalera|escala|naves?|nau)`;
-const LOCAL_PART = new RegExp(String.raw`^\s*${LOCAL_WORDS}(?![\p{L}])`, 'iu');
+const LOCAL_WORDS = String.raw`(?:local|loc|lc|bajos|baix(?:os)?|bjos?|bjs|bxs?|tienda|tda|botiga|ent|pral|pta|planta|piso|pis|escalera|escala|esc|naves?|nau|blo(?:c|que)|blq|edifici?o?|edif|interior|int|porta|puerta)\.?`;
+// «…, 364, 5a planta» o «…, 89, 2a»: un ordinal suelto también es el piso.
+const LOCAL_PART = new RegExp(String.raw`^\s*(?:${LOCAL_WORDS}(?![\p{L}])|\d{1,2}\s*(?:[ºª°]|(?:er|a|r|n|t|è)(?![\p{L}\p{N}])))`, 'iu');
 // También entre guiones o paréntesis: «14 -NAVE CAN CASTELLS-», «7 (LOCAL 2)».
 const LOCAL_TAIL = new RegExp(String.raw`(\b\d+\s*[a-z]?)(?:\s+|\s*[-–(]\s*)${LOCAL_WORDS}(?![\p{L}]).*$`, 'iu');
 // «93 1°4a», «268 bis 4º1ª»: el ordinal es el piso, pero el portal (con bis/ter) se conserva.
 const ORDINAL_TAIL = /(\b\d+(?:-\d+)?[a-z]?(?:\s+(?:bis|ter)\b)?)\s+\d+[ºª°].*$/i;
 // «C.C.GRAN VIA- GRAN VIA, 75» o «CENTRO COMERCIAL X, CALLE…»: el nombre del centro comercial delante de la calle.
-const MALL = /^\s*(?:c\.\s?c\.?|c\.c\b|centro comercial|centre comercial)\s*[^,-]*(?:-\s*|,\s*(?=[^,]*,))/i;
+// Solo «C.C.» suelto: «C. Cartagena, 157» es una calle, no un centro comercial.
+const MALL = /^\s*(?:c\.\s?c(?:\.|(?![\p{L}\p{N}]))|centro comercial|centre comercial)\s*[^,-]*(?:-\s*|,\s*(?=[^,]*,))/iu;
+// «S/N», «s/nº», «sin número»: no hay portal que buscar y el callejero no entiende las siglas.
+const NO_NUMBER = /(^|[\s,])(?:s\s*[/.]\s*n(?:[uú]m(?:ero)?)?[.ºª°]*|sn|s[ie]n(?:se)?\s+n[uú]m(?:ero)?\.?)(?![\p{L}\p{N}])/giu;
+// Dos calles en la misma dirección («28/c. Terrassa, 47», «49 i pg. Lluïsa, 62»): manda la primera. La población va al final.
+const ROAD_WORD = String.raw`(?:c|cl|calle|carrer|av|avda|avinguda|avenida|pg|passeig|paseo|pl|pla[çz]a|rbla|rambla|rda|ronda|ctra|carretera|ptge|passatge|cam[ií])`;
+const SECOND_STREET = new RegExp(String.raw`(?:\s*/\s*${ROAD_WORD}(?:\.|\s|/)|(?<=\d[a-z]?)\s+[iy]\s+(?:${ROAD_WORD}(?:\.|\s|/)|\p{L}[^,\d]*,?\s*\d)).*?(?=,[^,\d]*$|$)`, 'iu');
 // «268 BIS», «12 TER», «5 DUP»: el bis es parte del portal, no de la calle, y el callejero casi nunca lo tiene.
 // Con el sufijo, ICGC se va a otra población (busca «Provença 268 bis» y devuelve «Provença 2 bis, Montcada»)
 // y CartoCiudad devuelve los portales de al lado (267, 269), así que la parada se queda sin ubicar. Se busca el
@@ -76,58 +173,89 @@ const MALL = /^\s*(?:c\.\s?c\.?|c\.c\b|centro comercial|centre comercial)\s*[^,-
 const PORTAL_SUFFIX = /(\d)\s*(?:bis|ter|quater|dup(?:licado|do)?|dpdo)\b\.?/gi;
 
 // Calles que solo con su nombre corto el buscador confunde con otra, por población.
-const STREET_ALIAS = { "L'Hospitalet de Llobregat": [[/^\s*gran\s+via\b/i, 'Avinguda de la Gran Via']] };
+const STREET_ALIAS = {
+  "L'Hospitalet de Llobregat": [[/^\s*gran\s+via\b/i, 'Avinguda de la Gran Via']],
+  Barcelona: [[/^\s*(?:(?:carrer|avinguda)\s+)?gran\s+v[ií]a(?=\s*(?:\d|$))/i, 'Gran Via de les Corts Catalanes'],
+    [/^\s*(?:carrer\s+)?ma[yj]or\s+de\s+gr[aà]cia\b/i, 'Carrer Gran de Gràcia']],
+};
 const DISTRICTS = new Set(['ciutat vella', 'eixample', 'sants montjuic', 'les corts', 'sarria sant gervasi', 'gracia',
   'horta guinardo', 'nou barris', 'sant andreu', 'sant marti']);
 
-export function normalizeAddress(q) {
+// Abreviaturas que el callejero no entiende: «Sant Antoni M. Claret», «Sta. Eulàlia», «Mn. Cinto».
+const SHORT_WORDS = [[/(?<=[\s.]|^)sta\.?\s*(?=\p{L})/giu, 'Santa '], [/(?<=[\s.]|^)st\.\s*(?=\p{L})/giu, 'Sant '],
+  [/(?<=[\s.]|^)ntra\.?\s*sra\.?\s*(?=\p{L})/giu, 'Nuestra Señora '], [/(?<=[\s.]|^)m\.?ª\.?\s*(?=\p{L})/giu, 'Maria '],
+  [/(?<=[\s.])(?:hnos|germ)\.\s*(?=\p{L})/giu, 'Germans '],
+  [/(?<=\s)mn\.?\s*(?=\p{L})/giu, 'Mossèn '], [/(?<=\s)(?:gral|gnral)\.?\s*(?=\p{L})/giu, 'General '],
+  [/(?<=\s)(?:antoni|antonio)\s+m[.ªa]*\s+(?=claret)/giu, 'Antoni Maria ']];
+
+const POSTCODE = /\b\d{5}\b/;
+const HOUSE_END = /(?:^|[\s,])(\d{1,4}(?:\s*-\s*\d{1,4})?(?:\s*[a-z]|\s+(?:bis|ter))?)$/i;
+
+function parseAddress(q) {
   let s = String(q || '').trim().replace(/\s+/g, ' ').replace(MALL, '');
-  for (const [re, rep] of TYPE_ES_CA) s = s.replace(re, rep);
-  // Los tramos de la Rambla (Canaletes, Caputxins, Santa Mònica…) son una sola calle con una sola numeración
-  // en el callejero: «Rambla dels Caputxins 31» no la encuentra nadie; «La Rambla 31» sí.
-  s = s.replace(/^\s*(?:la\s+)?rambla\s+(?:de\s+les\s+|de\s+la\s+|dels?\s+|de\s+)?(?:canaletes|estudis|sant\s+josep|caputxins|santa\s+m[oò]nica|flors)\b/i, 'La Rambla');
-  s = s.replace(/ de las /gi, ' de les ').replace(/ de los /gi, ' dels ').replace(/\bn[ºo°]\.?\s*/gi, '');
-  // Lo que va tras el número es del local ("75 LOCAL 2", "12 BAJOS", "3 PISO 2"): los buscadores no lo
-  // entienden y no devuelven nada. Se busca el portal.
-  const parts = s.split(',').map((p) => {
-    const portal = p.replace(ORDINAL_TAIL, '$1');
-    return (portal === p ? p.replace(PORTAL_SUFFIX, '$1') : portal).replace(LOCAL_TAIL, '$1').trimEnd();
-  })
-    // Lo mismo en un trozo aparte ("25, LOCAL IZQUIERDA", "54, BAJOS") y el distrito metido en medio
-    // ("31, CIUTAT VELLA, BARCELONA"): con eso el buscador no encuentra nada o da el número de enfrente.
-    .filter((p, i, all) => i === 0 || i === all.length - 1 || !(LOCAL_PART.test(p) || DISTRICTS.has(fold(p).replace(/[^a-z]+/g, ' ').trim())));
-  if (parts.length > 1) {
-    const town = TOWN_ES_CA[fold(parts[parts.length - 1])];
-    if (town) parts[parts.length - 1] = ` ${town}`;
-    for (const [re, rep] of STREET_ALIAS[town] || []) parts[0] = parts[0].replace(re, rep);
+  const postalCode = s.match(POSTCODE)?.[0];
+  s = s.replace(POSTCODE, '').replace(/\([^)]*\)(?=\s*,)/g, ' ').replace(NO_NUMBER, '$1').replace(SECOND_STREET, '')
+    .replace(/(\d)\s*-\s*([a-z])(?![\p{L}\p{N}])/giu, '$1 $2').replace(/^\s*p\.\s*(?=[^\P{L}ºª])/iu, '').replace(/\s+/g, ' ').trim();
+  for (const [re, word] of SHORT_WORDS) s = s.replace(re, word);
+  // «2-4-6» son varios portales seguidos: cuentan el primero y el último.
+  s = s.replace(/\b(\d{1,4})(?:-\d{1,4})+-(\d{1,4})\b/g, '$1-$2');
+  // «c. Via Augusta»: el tipo de vía ya va en el nombre.
+  s = s.replace(/^\s*(?:c\.|c\/|cl\.?|calle|carrer)\s*(?=v[ií]a\s+\p{L})/iu, '');
+  const type = roadType(s);
+  if (type && !s.toLowerCase().startsWith(type[0].toLowerCase() + ' ')) s = s.replace(type[1], type[0] + ' ');
+  // Los tramos de la Rambla comparten una sola numeración en el callejero.
+  s = s.replace(/^(?:la\s+)?rambla\s+(?:de\s+les\s+|de\s+la\s+|dels?\s+|de\s+)?(?:canaletes|estudis|sant\s+josep|caputxins|santa\s+m[oò]nica|flors)\b/i, 'La Rambla');
+  s = s.replace(/ de las /gi, ' de les ').replace(/ de los /gi, ' dels ').replace(/(?<![\p{L}\p{N}])n(?:[º°]\.?|o\.?|[uú]m(?:ero)?\.?)\s*(?=\d)/giu, '');
+  const parts = s.split(',').map(p => p.trim()).filter(Boolean)
+    .filter((p, i, all) => !i || (!LOCAL_PART.test(p) && (i === all.length - 1 || !DISTRICTS.has(fold(p)))))
+    .map(p => {
+      const portal = p.replace(ORDINAL_TAIL, '$1');
+      return (portal === p ? p.replace(PORTAL_SUFFIX, '$1') : portal).replace(LOCAL_TAIL, '$1').trim();
+    });
+  const last = parts.at(-1) || '';
+  // El portal separa calle y población cuando el conductor omite la coma.
+  const tail = last.match(/^(.*?\b\d{1,4}(?:-\d{1,4})?[a-z]?)\s+([\p{L}][\p{L} .’'-]*)$/iu);
+  if (tail && tail[2].length > 1 && !/^(?:bis|ter|esquina|cantonada|de|del|dels)\b/i.test(tail[2]) && !LOCAL_PART.test(tail[2])) {
+    parts.splice(-1, 1, tail[1], tail[2]);
   }
-  return parts.join(',').trim();
+  let town = '', writtenTown = '';
+  if (parts.length > 1 && /^\.*\s*\p{L}[\p{L} .'’·-]*$/u.test(parts.at(-1)) && !/^(?:bis|ter|esquina|cantonada)\b/i.test(parts.at(-1))) {
+    writtenTown = parts.pop().replace(/^\.+\s*/, '').trim();
+    const official = TOWN_ES_CA.get(townKey(writtenTown));
+    town = official || writtenTown;
+    // Si ya viene el nombre oficial completo, se puede mandar tal como está.
+    if (/\s/.test(town) && writtenTown.toLowerCase() === town.toLowerCase()) town = writtenTown;
+    for (const [re, rep] of STREET_ALIAS[official] || []) parts[0] = parts[0].replace(re, rep);
+  }
+  const line = parts.join(', ');
+  const address = line.replace(/\s+(?:esquina|cantonada)\b.*$/i, '').trim();
+  const portal = /^C[ -]\d+$/i.test(address) ? null : address.match(HOUSE_END);
+  const number = portal?.[1] || '';
+  const street = (portal ? address.slice(0, portal.index) : address).replace(/[,\s]+$/, '');
+  return { q: [...parts, town].filter(Boolean).join(', '), street, number, town, writtenTown, postalCode };
 }
 
-// Población escrita por el conductor (lo que va tras la última coma), para comprobar que el resultado cae ahí.
-function wantedTown(q) {
-  const parts = String(q).split(',');
-  if (parts.length < 2) return '';
-  const t = fold(parts[parts.length - 1].replace(/\b\d{5}\b/, ''));
-  return /[a-z]/.test(t) ? t : '';
-}
-const sameTown = (want, got) => !want || (got && (fold(got).includes(want) || want.includes(fold(got))));
+export function normalizeAddress(q) { return parseAddress(q).q; }
 
-// Palabras clave de la calle escrita ("Carrer de la Marquesa 20" → marquesa), para detectar que el
-// buscador ha devuelto otra calle parecida.
-const STREET_STOP = new Set(['carrer', 'calle', 'avinguda', 'avenida', 'passeig', 'paseo', 'placa', 'plaza', 'rambla', 'ronda', 'carretera',
-  'travessera', 'passatge', 'placeta', 'cami', 'via', 'de', 'del', 'dels', 'la', 'les', 'el', 'els', 'i', 'y', 'sn', 'local', 'bloc', 'bajos', 'baixos']);
+function sameTown(want, got) {
+  const name = townKey(got), short = townKey(want);
+  return !!short && (name === short || name.startsWith(short + ' '));
+}
+
+const STREET_STOP = new Set(['via', 'd', 'l', 'de', 'del', 'dels', 'la', 'les', 'las', 'el', 'els', 'los', 'i', 'sn', 'local', 'bloc', 'bajos', 'baixos',
+  ...ROAD_TYPES.map(([name]) => fold(name))]);
 export function streetWords(q) {
-  const first = String(q).split(',')[0];
-  const words = (x) => fold(x).split(' ').filter((w) => w.length > 2 && !/\d/.test(w) && !STREET_STOP.has(w));
-  // Lo que va detrás del número es del portal, no de la calle («268 BIS», «12 esquina Aribau»). El callejero no
-  // lo devuelve en la etiqueta, así que exigirlo tumbaba resultados buenos. Si al cortar no queda nombre
-  // (calles que empiezan por un número, «11 de Setembre»), se mira la línea entera como antes.
-  const before = words(first.replace(/\b\d{1,4}\b[\s\S]*$/, ''));
-  return before.length ? before : words(first);
+  const first = String(q).split(',')[0].trim();
+  const name = first.replace(roadType(first)?.[1] || /^$/, '');
+  const words = (s) => canonical(s).split(' ').filter(w => w && !/\d/.test(w) && !STREET_STOP.has(w) && !roadType(w));
+  const before = words(name.replace(/\b\d{1,4}\b[\s\S]*$/, ''));
+  return before.length ? before : words(name);
 }
 // Nombre en castellano frente al catalán del mapa: "aragon"/"arago", "corcega"/"corsega", "valencia"/"valencia".
 function nearWord(w, l) {
+  // «Caspe» es «Casp»; «Bruch», «Bruc»; «Barón», «Baró».
+  const [short, long] = w.length < l.length ? [w, l] : [l, w];
+  if (short.length === 4 && long.length === 5 && long.startsWith(short) && /[ehn]$/.test(long)) return true;
   if (w.length < 5 || l.slice(0, 2) !== w.slice(0, 2) || Math.abs(w.length - l.length) > 2) return false;
   if (w.startsWith(l) || l.startsWith(w)) return true;
   let prev = Array.from({ length: l.length + 1 }, (_, j) => j);
@@ -138,83 +266,162 @@ function nearWord(w, l) {
   }
   return prev[l.length] <= 1;
 }
-const sameStreet = (words, label) => {
-  const l = fold(label);
-  const lw = l.split(/[^a-z0-9]+/);
-  return words.every((w) => l.includes(w) || lw.some((x) => nearWord(w, x)));
-};
+// «Primer de Maig» es «1 de Maig» y «Onze de Setembre», «11 de Setembre».
+const NUMERALS = new Map(Object.entries({ primer: 1, primero: 1, dos: 2, tres: 3, quatre: 4, cuatro: 4, cinc: 5, cinco: 5, sis: 6, seis: 6,
+  siete: 7, vuit: 8, ocho: 8, deu: 10, diez: 10, onze: 11, once: 11, dotze: 12, doce: 12, catorze: 14, catorce: 14, quinze: 15, quince: 15 }));
+const withDigits = s => String(s).replace(/\p{L}+/gu, w => NUMERALS.get(fold(w)) ?? w);
+function matchesStreet(a, b) {
+  return sameWords(a, b) || (withDigits(a) !== a || withDigits(b) !== b) && sameWords(withDigits(a), withDigits(b));
+}
+function sameWords(written, found) {
+  const words = streetWords(written), got = streetWords(found);
+  if (!words.length || !got.length) {
+    // «La Rambla» también figura como «Paseo La Rambla».
+    const bare = s => townKey(s.replace(roadType(s)?.[1] || /^$/, '')) || townKey(s);
+    return !!written && !!found && bare(written) === bare(found);
+  }
+  // Un número en el nombre distingue calles como «11 de Setembre» y «Setembre».
+  if (String(written.match(/\d+/g)) !== String(found.match(/\d+/g))) return false;
+  // Una palabra corriente está bien escrita: «Major» no es una errata de «Masor».
+  const same = (w, x) => w === x || !COMMON.has(w) && nearWord(w, x);
+  return words.every(w => got.some(x => same(w, x))) && got.every(x => words.some(w => same(w, x)));
+}
+// Palabras que llevan muchas calles: solas no dicen cuál es («Riera» no es «Riera Basté»).
+const COMMON = new Set(('riera sant santa sants nou nova major mar esglesia estacio moli font creu torre castell camp sol can mas doctor mossen '
+  + 'pare mare deu verge rei poligon industrial parc mercat escoles escola ajuntament pont prat pla bosc vall mont president mestre general '
+  + 'nord sud est oest baix alt vell vella antic antiga maria josep joan jaume pere pau antoni francesc andreu jordi miquel lluis carles ramon marti').split(' '));
+// Tratamientos que se escriben o no: «Doctor Dalmases» y «Dalmases».
+const TITLES = new Set('doctor mossen mestre general president pare marques comte bisbe'.split(' '));
+/** El nombre escrito es una parte del oficial («Dalmases» → «Ramon de Dalmases») o solo le sobra el tratamiento. */
+function partOfName(written, found) {
+  if (String(written.match(/\d+/g)) !== String(found.match(/\d+/g))) return false;
+  const want = streetWords(written), got = streetWords(found);
+  const left = want.filter(w => !got.includes(w));
+  if (!want.some(w => w.length > 3 && !COMMON.has(w) && got.includes(w)) || !left.every(w => TITLES.has(w))) return false;
+  const type = roadType(written)?.[0];
+  return !type || type === 'Carrer' || want.length > 1 || type === roadType(found)?.[0];
+}
+const sameStreetName = (a, b) => streetWords(a).sort().join(' ') === streetWords(b).sort().join(' ');
 
-// near: preferir lo cercano al almacén. Solo sin población escrita: con ella, el punto cambia el orden y
-// «La Rambla 31, Barcelona» pasaba a dar la Rambla de la Muntanya.
+let icgcRetryAt = 0;
+export function resetProviders() { icgcRetryAt = 0; }
+
 async function icgc(q, near) {
+  if (Date.now() < icgcRetryAt) return [];
   const url = `https://eines.icgc.cat/geocodificador/cerca?text=${encodeURIComponent(q)}&layers=address&size=5` +
     `&boundary.rect.min_lon=${BOX.minLon}&boundary.rect.min_lat=${BOX.minLat}&boundary.rect.max_lon=${BOX.maxLon}&boundary.rect.max_lat=${BOX.maxLat}` +
     (near ? `&focus.point.lat=${BCN.lat}&focus.point.lon=${BCN.lon}` : '');
-  const res = await get(url);
-  if (!res.ok) throw new Error(`ICGC ${res.status}`);
-  const data = await res.json();
-  return (data.features || []).map((f) => ({
-    lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0],
-    label: f.properties.etiqueta || f.properties.nom, town: f.properties.municipi, source: 'icgc',
-  }));
-}
-
-// CartoCiudad devuelve "CALLE LAUREA MIRO 301" y a veces ya incluye la población.
-function cartoLabel(c) {
-  const street = String(c.address || '').toLowerCase().replace(/(^|[\s'(-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase());
-  return cleanLabel(fold(street).includes(fold(c.muni)) ? street : `${street}, ${c.muni}`);
-}
-
-async function cartociudad(q) {
-  const res = await get(`https://www.cartociudad.es/geocoder/api/geocoder/candidates?q=${encodeURIComponent(q)}&limit=5`);
-  if (!res.ok) throw new Error(`CartoCiudad ${res.status}`);
-  const data = await res.json();
-  return (Array.isArray(data) ? data : [])
-    // Solo portales: también devuelve puntos de recarga u otros lugares con nombres parecidos.
-    .filter((c) => c.type === 'portal' && c.lat != null)
-    .map((c) => ({ lat: c.lat, lon: c.lng, label: cartoLabel(c), town: c.muni, source: 'cartociudad' }))
-    .filter(inBox);
-}
-
-// Calles de polígono que el callejero tiene sin portales (Joan de la Cierva, Canovelles): ningún buscador da el
-// número, pero CartoCiudad sí tiene la calle entera. Se ubica en medio de la calle, sin número, y solo si es de la
-// población escrita: en un polígono la calle es corta y el conductor lo revisa al llegar.
-async function cartoStreet(q, want) {
-  const parts = q.split(',');
-  if (!want || parts.length < 2) return [];
-  const street = parts[0].replace(/\s+\d{1,4}\b.*$/, '').trim();
-  const town = parts[parts.length - 1].trim();
-  const res = await get(`https://www.cartociudad.es/geocoder/api/geocoder/candidates?q=${encodeURIComponent(`${street}, ${town}`)}&limit=5`);
-  if (!res.ok) throw new Error(`CartoCiudad ${res.status}`);
-  const data = await res.json();
-  // La misma calle en las dos direcciones: el buscador también da las que se le parecen («Riera» → «Riera Basté»).
-  const words = streetWords(street);
-  const c = (Array.isArray(data) ? data : []).find((x) => {
-    const name = String(x.address || '').split(',')[0];
-    return x.type === 'callejero' && x.id && sameTown(want, x.muni) && words.length &&
-      sameStreet(words, name) && sameStreet(streetWords(name), street);
+  let data;
+  try {
+    const res = await get(url, {}, 5000);
+    if (res.status >= 500) throw new Error();
+    if (!res.ok) return [];
+    data = await res.json();
+  } catch {
+    icgcRetryAt = Date.now() + 600000;
+    return [];
+  }
+  return (data.features || []).map(f => {
+    const p = f.properties, label = p.etiqueta || p.nom || '';
+    const [first, second] = label.split(',').map(part => part.trim());
+    const line = /^\d/.test(second || '') ? first + ' ' + second : first;
+    const portal = line.match(HOUSE_END);
+    return { lat: f.geometry.coordinates[1], lon: f.geometry.coordinates[0], label, town: p.municipi,
+      street: portal ? line.slice(0, portal.index) : line, number: portal?.[1], source: 'icgc' };
   });
+}
+
+// El límite incluye la consulta de la geometría cuando se busca la calle entera.
+function cartoRequests() {
+  const seen = new Map();
+  return async (path) => {
+    if (!seen.has(path)) {
+      if (seen.size >= 5) return [];
+      seen.set(path, (async () => {
+        const res = await get('https://www.cartociudad.es/geocoder/api/geocoder/' + path);
+        if (!res.ok) throw new Error(`CartoCiudad ${res.status}`);
+        return res.json();
+      })());
+    }
+    return seen.get(path);
+  };
+}
+// Con «157-159» no devuelve nada: se pregunta por el primer número. Las fechas las tiene en letra
+// («Primer de Maig») y la Gran Via de L'Hospitalet, en una palabra.
+const cartoQuery = (q) => q.replace(/(\b\d{1,4})\s*-\s*\d{1,4}\b/, '$1')
+  .replace(/\b1r?\s+de\s+(?:maig|mayo)\b/i, 'Primer de Maig').replace(/\b11\s+de\s+se(?:tembre|ptiembre)\b/i, 'Onze de Setembre')
+  .replace(/^Avinguda de la Gran Via(?=.*Hospitalet)/i, "Avinguda Granvia de l'Hospitalet");
+const cartoPath = (q, cp) => 'candidates?q=' + encodeURIComponent(cartoQuery(q)) + '&limit=10' + (cp ? '&cod_postal_filter=' + cp : '');
+// CartoCiudad escribe L"Hospitalet con comillas.
+const apostrophe = (s) => String(s || '').replace(/(^|\s)([dl])\s*["´`’]\s*/gi, "$1$2'");
+const title = (s) => apostrophe(s).toLowerCase().replace(/(^|[\s'(-])(\p{L})/gu, (m, a, b) => a + b.toUpperCase())
+  .replace(/\b(?:De|Del|Dels|La|Les|El|Els)\b|\b[DL](?=')/g, word => word.toLowerCase());
+
+function cartoPortal(c) {
+  const first = title(c.address.split(',')[0]).trim();
+  // Algunas extensiones son números de local y podrían confundirse con el portal.
+  const suffix = [c.portalNumber, c.extension].filter(x => x != null && x !== '').join(' ');
+  const hasSuffix = c.extension && first.toLowerCase().endsWith(' ' + suffix.toLowerCase());
+  const portal = hasSuffix ? null : first.match(HOUSE_END);
+  const number = portal?.[1].includes('-') ? portal[1] : String(c.portalNumber ?? portal?.[1] ?? '');
+  const street = hasSuffix ? first.slice(0, -suffix.length - 1) : portal ? first.slice(0, portal.index) : first;
+  const door = hasSuffix || portal ? first : [first, suffix].filter(Boolean).join(' ');
+  return { lat: c.lat, lon: c.lng, street, number, type: c.tip_via, town: apostrophe(c.muni), locality: apostrophe(c.poblacion),
+    postalCode: c.postalCode, label: [door, apostrophe(c.poblacion || c.muni)].filter(Boolean).join(', '), source: 'cartociudad' };
+}
+
+function inTown(addr, town) {
+  return sameTown(addr.writtenTown, town) || sameTown(addr.town, town);
+}
+
+function writtenLocality(addr, locality) {
+  const place = townKey(locality);
+  return !!place && (place === townKey(addr.writtenTown) || place === townKey(addr.town));
+}
+
+async function cartoStreet(addr, request, streets) {
+  if (!addr.town || !addr.street) return [];
+  const matches = data => data.filter(x => x.type === 'callejero' && x.id && (inTown(addr, x.muni) || inTown(addr, x.poblacion))
+    && matchesStreet(addr.street, x.address.split(',')[0]));
+  let rows = matches(streets);
+  if (!rows.length) rows = matches(await request(cartoPath(addr.street + ', ' + addr.town)));
+  const type = roadType(addr.street)?.[0];
+  const score = x => 4 * writtenLocality(addr, x.poblacion) + 2 * (!!addr.postalCode && String(x.postalCode).split(/\s+/).includes(addr.postalCode))
+    + (!!type && type === roadType(x.tip_via || x.address)?.[0]);
+  const c = rows.sort((a, b) => score(b) - score(a))[0];
   if (!c) return [];
-  const found = await get(`https://www.cartociudad.es/geocoder/api/geocoder/find?id=${encodeURIComponent(c.id)}&type=callejero`);
-  if (!found.ok) throw new Error(`CartoCiudad ${found.status}`);
-  const geom = String((await found.json()).geom || '');
-  const pts = [...geom.matchAll(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)].map((m) => ({ lon: +m[1], lat: +m[2] }));
+  const found = await request('find?id=' + encodeURIComponent(c.id) + '&type=callejero');
+  const pts = [...String(found.geom || '').matchAll(/(-?\d+(?:\.\d+)?)\s+(-?\d+(?:\.\d+)?)/g)].map(m => ({ lon: +m[1], lat: +m[2] }));
   const mid = pts[Math.floor(pts.length / 2)];
   if (!mid || !inBox(mid)) return [];
-  const name = cartoLabel({ address: String(c.address).split(',')[0], muni: '' }).replace(/,\s*$/, '');
-  return [{ ...mid, label: `${name} (sin número), ${c.muni}`, town: c.muni, source: 'cartociudad', noNumber: true }];
+  const street = title(c.address.split(',')[0]);
+  return [{ ...mid, street, town: apostrophe(c.muni), locality: apostrophe(c.poblacion), source: 'cartociudad', noNumber: true,
+    label: street + ' (sin número), ' + apostrophe(c.poblacion || c.muni) }];
 }
 
-let lastNominatim = 0;
-async function nominatim(q) {
-  const wait = lastNominatim + 1100 - Date.now(); // máx. 1 petición/s según su política de uso
-  if (wait > 0) await new Promise((r) => setTimeout(r, wait));
-  lastNominatim = Date.now();
-  const res = await get(`https://nominatim.openstreetmap.org/search?format=jsonv2&limit=5&countrycodes=es&bounded=1` +
+let nominatimSlot = Promise.resolve(), lastNominatim = 0;
+async function nominatim(q, addr, byName = false) {
+  // También se respeta la pausa si se están buscando dos direcciones a la vez.
+  nominatimSlot = nominatimSlot.then(async () => {
+    const wait = lastNominatim + 1100 - Date.now();
+    if (wait > 0) await new Promise(resolve => setTimeout(resolve, wait));
+    lastNominatim = Date.now();
+  });
+  await nominatimSlot;
+  const res = await get(`https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=5&countrycodes=es&bounded=1` +
     `&viewbox=${BOX.minLon},${BOX.maxLat},${BOX.maxLon},${BOX.minLat}&q=${encodeURIComponent(q)}`, { headers: { 'Accept-Language': 'es' } });
   if (!res.ok) throw new Error(`OpenStreetMap ${res.status}`);
   const data = await res.json();
-  return data.map((r) => ({ lat: +r.lat, lon: +r.lon, label: cleanLabel(r.display_name).split(', ').slice(0, 4).join(', '), source: 'osm' }));
+  return data.map(r => {
+    const a = r.address || {};
+    const towns = [a.city, a.town, a.village, a.municipality, a.hamlet, a.suburb].filter(Boolean);
+    const town = towns[0] || '', street = a.road || a.pedestrian || a.residential || a.footway || a.path || '';
+    const noNumber = !byName && !!addr.number && !a.house_number;
+    const line = [street, a.house_number || (noNumber ? '(sin número)' : '')].filter(Boolean).join(' ');
+    const label = [byName ? (r.name || r.display_name?.split(',')[0]) : '', line, town].filter(Boolean).join(', ');
+    return { lat: +r.lat, lon: +r.lon, street, number: a.house_number, towns, town, postalCode: a.postcode,
+      label: label || cleanLabel(r.display_name), source: 'osm', noNumber };
+  }).filter(inBox);
 }
 
 /**
@@ -233,49 +440,172 @@ export function sameNumber(query, label) {
   return want.some((w) => got.some((g) => w.some((n) => inRange(n, g)) || g.some((n) => inRange(n, w))));
 }
 
+function variants(addr) {
+  const queries = [addr.q];
+  for (const dict of [TO_CA, TO_ES]) {
+    const name = translate(addr.street, dict).replace(/\bDoctor\./gi, 'Doctor');
+    let q = name + addr.q.slice(addr.street.length);
+    if (addr.town && !TOWN_ES_CA.has(townKey(addr.town))) q = q.slice(0, -addr.town.length) + translate(addr.town, dict);
+    if (!queries.some(prev => prev.toLowerCase() === q.toLowerCase())) queries.push(q);
+  }
+  // El callejero usa los dos nombres: «Verge del Pilar» y «Mare de Déu de Montserrat».
+  const virgin = queries[0].replace(/\b(?:Virgen|Verge|Nuestra Señora|Nostra Senyora)(?=\s)/i, 'Mare de Déu');
+  if (virgin !== queries[0]) queries.splice(1, 0, virgin);
+  return queries;
+}
+
+function rankCandidates(rows, addr, byName, streets = []) {
+  const type = roadType(addr.street)?.[0];
+  const localStreet = rows.some(c => writtenLocality(addr, c.locality) && matchesStreet(addr.street, c.street))
+    || streets.some(c => writtenLocality(addr, c.poblacion) && matchesStreet(addr.street, c.address.split(',')[0]));
+  // Si el buscador conoce la calle con el nombre exacto, otra parecida no vale: «Tamariu» no es «Tamarit».
+  const exact = new Set(rows.filter(c => sameStreetName(addr.street, c.street) && (!addr.town || [c.town, c.locality, ...(c.towns || [])].some(t => inTown(addr, t)))).map(c => c.source));
+  if (streets.some(c => sameStreetName(addr.street, c.address.split(',')[0]) && (!addr.town || [c.muni, c.poblacion].some(t => inTown(addr, t))))) exact.add('cartociudad');
+  // Un nombre incompleto solo vale si en esa población no hay otra calle que también encaje.
+  const partial = new Set();
+  if (addr.town && !byName && !exact.size) {
+    for (const c of rows) if ([c.town, c.locality, ...(c.towns || [])].some(t => inTown(addr, t))) partial.add(c.street);
+    for (const c of streets) if ([c.muni, c.poblacion].some(t => inTown(addr, t))) partial.add(c.address.split(',')[0]);
+    const known = [...partial];
+    partial.clear();
+    if (!known.some(name => matchesStreet(addr.street, name))) {
+      const like = known.filter(name => partOfName(addr.street, name));
+      if (like.every(name => matchesStreet(like[0], name))) like.forEach(name => partial.add(name));
+    }
+  }
+  return rows.map(c => {
+    const otherTown = !!addr.town && (![c.town, c.locality, ...(c.towns || [])].some(t => inTown(addr, t))
+      || !!(localStreet && c.locality && !writtenLocality(addr, c.locality)));
+    const similarName = !otherTown && partial.has(c.street);
+    const streetOK = byName || similarName || (exact.has(c.source) ? sameStreetName : matchesStreet)(addr.street, c.street);
+    const checkNumber = !byName && !!addr.number;
+    const noNumber = c.noNumber || (checkNumber && !c.number);
+    const digits = s => String(s || '').replace(/(\d)[a-z]\b/gi, '$1');
+    const wanted = digits(addr.number), got = digits(c.number);
+    const mismatch = checkNumber && !noNumber && (!numbersOf(got).length || !sameNumber(wanted, got));
+    let distance = Infinity, parity = false;
+    if (mismatch && streetOK && addr.town && !otherTown) {
+      for (const a of numbersOf(wanted).flat()) {
+        for (const b of numbersOf(got).flat()) {
+          const diff = Math.abs(a - b);
+          if (diff < distance) { distance = diff; parity = a % 2 === b % 2; }
+        }
+      }
+    }
+    const nearNumber = distance <= 10;
+    const otherNumber = !!mismatch && !nearNumber;
+    const doubt = !!(otherTown || !streetOK || otherNumber || (noNumber && !addr.town));
+    let label = c.label;
+    if (nearNumber || (noNumber && !c.noNumber)) {
+      const door = nearNumber ? c.number + ' (cerca del ' + addr.number + ')' : '(sin número)';
+      label = [c.street + ' ' + door, c.locality || c.town].filter(Boolean).join(', ');
+    }
+    return {
+      hit: { lat: c.lat, lon: c.lon, label, source: c.source, town: c.town || '', otherTown, otherNumber, doubt,
+        ...(noNumber && { noNumber: true }), ...(nearNumber && { nearNumber: true }),
+        ...(similarName && { similarName: true }) },
+      rank: doubt ? 3 : similarName ? 2.5 : noNumber ? 2 : nearNumber ? 1 : 0, distance, parity,
+      postal: !!addr.postalCode && String(c.postalCode || '').split(/\s+/).includes(addr.postalCode),
+      type: !!type && type === roadType((c.type || c.street).trim())?.[0],
+    };
+  }).sort((a, b) => a.rank - b.rank || (a.rank === 1 && (a.distance - b.distance || b.parity - a.parity))
+    || b.postal - a.postal || b.type - a.type);
+}
+
 export async function geocode(query, { kind = 'address' } = {}) {
   const raw = String(query || '').trim();
   if (!raw) return [];
   const direct = coordsFromText(raw);
-  if (direct) return [{ ...direct, label: `${direct.lat.toFixed(5)}, ${direct.lon.toFixed(5)}`, source: 'coords', otherTown: false, doubt: false }];
+  if (direct) return [{ ...direct, label: direct.lat.toFixed(5) + ', ' + direct.lon.toFixed(5), source: 'coords',
+    town: '', otherTown: false, otherNumber: false, doubt: false }];
 
-  const want = wantedTown(normalizeAddress(raw));
-  const words = kind === 'name' ? [] : streetWords(normalizeAddress(raw));
-  const mark = (list) => list.map((c) => {
-    const otherTown = !sameTown(want, c.town || c.label);
-    const otherNumber = kind !== 'name' && !sameNumber(normalizeAddress(raw), c.label);
-    return { ...c, otherTown, otherNumber, doubt: otherTown || otherNumber || !sameStreet(words, c.label) };
-  });
-  if (kind === 'name') return mark(await nominatim(raw));
-
-  const q = normalizeAddress(raw);
-  const tried = [];
-  for (const provider of [() => icgc(q, !want), () => cartociudad(q), () => nominatim(raw), () => cartoStreet(q, want)]) {
-    let list;
-    try { list = mark(await provider()); } catch { continue; }
-    if (list.some((c) => !c.doubt)) return [...list.filter((c) => !c.doubt), ...list.filter((c) => c.doubt), ...tried].slice(0, 5);
-    tried.push(...list);
+  const addr = parseAddress(raw), byName = kind === 'name';
+  if (byName) {
+    const [name, ...parts] = raw.split(',');
+    const q = [name, normalizeAddress(parts.join(','))].filter(Boolean).join(', ');
+    return rankCandidates(await nominatim(q, addr, true), addr, true).slice(0, 5).map(c => c.hit);
   }
-  return tried.slice(0, 5);
+  if (!addr.street) return [];
+  const queries = variants(addr), request = cartoRequests(), streets = [];
+  const providers = queries.map(q => () => icgc(q, !addr.town));
+  const carto = (q, cp) => async () => {
+    const data = await request(cartoPath(q, cp));
+    streets.push(...data.filter(c => c.type === 'callejero' && c.address));
+    return data.filter(c => c.type === 'portal' && c.address && c.lat != null && c.lng != null).map(cartoPortal).filter(inBox);
+  };
+  providers.push(carto(addr.q));
+  if (addr.postalCode) providers.push(carto(addr.q, addr.postalCode));
+  // CartoCiudad guarda «CALLE D"ARAGO» y con el tipo de vía delante no encuentra el portal: también se busca solo el nombre.
+  const plain = addr.street.replace(roadType(addr.street)?.[1] || /^$/, '').replace(/^(?:(?:de|del|dels|la|les|el|els)\s+|[dl]['’]\s*)+/i, '');
+  if (plain && addr.number && addr.town) providers.push(carto(translate(plain, TO_CA) + addr.q.slice(addr.street.length)));
+  providers.push(...queries.slice(1).map(q => carto(q)), ...queries.slice(0, 2).map(q => () => nominatim(q, addr)));
+
+  let ranked = [];
+  const rows = [];
+  // Solo se busca la calle entera si tampoco ha salido un portal cercano.
+  providers.push(() => ranked[0]?.rank <= 2 ? [] : cartoStreet(addr, request, streets));
+  for (const provider of providers) {
+    try {
+      const candidates = await provider();
+      if (!candidates.length && !rows.length) continue;
+      rows.push(...candidates);
+      ranked = rankCandidates(rows, addr, false, streets);
+    } catch { continue; }
+    if (ranked[0]?.rank === 0) break;
+  }
+  const unique = [];
+  for (const { hit, rank } of ranked) {
+    if ((hit.nearNumber || hit.noNumber || hit.similarName) && rank > ranked[0].rank) continue;
+    if (!unique.some(c => c.lat === hit.lat && c.lon === hit.lon && c.label === hit.label)) unique.push(hit);
+    if (unique.length === 5) break;
+  }
+  return unique;
 }
 
 // ---------- Tiempos de viaje ----------
 
-// ORS da tiempos de carretera vacía. Corrección orientativa para el área de Barcelona.
-export function trafficFactor(date) {
-  const h = date.getHours() + date.getMinutes() / 60;
-  const weekend = date.getDay() === 0 || date.getDay() === 6;
-  if (weekend) return 1.1;
-  if (h >= 7 && h < 9.75) return 1.45;
-  if (h >= 9.75 && h < 13) return 1.2;
-  if (h >= 13 && h < 16) return 1.15;
-  if (h >= 16 && h < 20) return 1.4;
-  return 1.1;
+// Una hora de transición alrededor de cada cambio de franja. El fin de semana se mantiene en 1,1.
+const bands = [[0, 1.1], [390, 1.1], [450, 1.45], [555, 1.45], [615, 1.2], [750, 1.2],
+  [810, 1.15], [930, 1.15], [990, 1.4], [1170, 1.4], [1230, 1.1], [1440, 1.1]];
+const weekdayFactors = Array.from({ length: 97 }, (_, i) => {
+  const t = i * 15, j = bands.findIndex(([end]) => end >= t);
+  if (!j) return bands[0][1];
+  const [a, x] = bands[j - 1], [b, y] = bands[j];
+  return x + (y - x) * ((t - a) / (b - a));
+});
+const week = Array.from({ length: 7 * 96 }, (_, i) => i < 96 || i >= 6 * 96 ? 1.1 : weekdayFactors[i % 96]);
+week.push(week[0]);
+
+// El optimizador usa minutos desde medianoche. Se fija el calendario una vez por ruta.
+export function trafficClock(date, start) {
+  const offset = date.getDay() * 1440 + date.getHours() * 60 + date.getMinutes() + date.getSeconds() / 60 - start;
+  return (t, base) => {
+    let minute = t + offset;
+    if (minute < 0 || minute >= 10080) minute -= 10080 * Math.floor(minute / 10080);
+    const slot = minute / 15;
+    const i = Math.floor(slot);
+    let f = week[i] + (week[i + 1] - week[i]) * (slot - i);
+    // La bajada más rápida es 0,30 en 60 min. Solo un tramo de más de 200 min podría
+    // llegar antes saliendo después. En ese caso se respeta la última llegada posible.
+    if (base > 200) {
+      let elapsed = (slot - i) * 15;
+      for (let k = i; elapsed < (1.45 - f) * base && k > i - 672; k--, elapsed += 15) {
+        f = Math.max(f, week[(k + 672) % 672] - elapsed / base);
+      }
+    }
+    return f;
+  };
 }
 
-// Sin servicio de rutas: estimación prudente, 1,4× la línea recta a 25 km/h + 3 min de aparcar.
+export function trafficFactor(date) {
+  return trafficClock(date, 0)(0);
+}
+
+// A los primeros kilómetros por ciudad se suma el recorrido a velocidad de carretera.
+const roadMinutes = (km) => 0.88 * km + 11.3 * -Math.expm1(-km / 3.3);
+
 export function estimate(a, b) {
-  return (haversineKm(a, b) * 1.4 / 25) * 60 + 3;
+  return roadMinutes(haversineKm(a, b));
 }
 
 const ORS_MAX_CELLS = 3500;
@@ -306,57 +636,61 @@ async function orsRequest(origins, destinations, key) {
   return res.json();
 }
 
-async function orsChunk(origins, destinations, requested, key) {
-  const data = await orsRequest(origins, destinations, key);
-  const out = [];
-  const originIndex = new Map(origins.map((_, i) => [i, i]));
-  const destIndex = new Map(destinations.map((_, j) => [j, j]));
-  for (const [i, j] of requested) {
-    const oi = originIndex.get(i), dj = destIndex.get(j);
-    const seconds = data.durations?.[oi]?.[dj], km = data.distances?.[oi]?.[dj];
-    if (seconds == null) continue;
-    out.push({ i, j, min: seconds / 60, km: km ?? haversineKm(origins[oi], destinations[dj]) });
-  }
-  return out;
+// Escala local de la curva de carretera. La mediana limita el peso de los desvíos aislados.
+export function median(values) {
+  if (!values.length) return null;
+  const sorted = values.slice().sort((a, b) => a - b), mid = Math.floor(sorted.length / 2);
+  return (sorted[mid] + sorted[(sorted.length - 1) >> 1]) / 2;
 }
 
-function splitOrs(origins, destinations, cells) {
-  if (origins.length * destinations.length <= ORS_MAX_CELLS) return [[origins, destinations, cells]];
-  if (origins.length > 1) {
-    const mid = Math.ceil(origins.length / 2), left = new Set(origins.slice(0, mid));
-    return [
-      ...splitOrs(origins.slice(0, mid), destinations, cells.filter(([i]) => left.has(i))),
-      ...splitOrs(origins.slice(mid), destinations, cells.filter(([i]) => !left.has(i))),
-    ];
-  }
-  const mid = ORS_MAX_CELLS;
-  const out = [];
-  for (let k = 0; k < destinations.length; k += mid) {
-    const ds = destinations.slice(k, k + mid), set = new Set(ds);
-    out.push([origins, ds, cells.filter(([, j]) => set.has(j))]);
-  }
-  return out;
+export function calibrate(samples) {
+  const ratios = samples.filter((x) => x.km > 0.3 && x.min > 0).map((x) => x.min / roadMinutes(x.km));
+  return ratios.length >= 3 ? median(ratios) : null;
 }
+
+export function guess(a, b, scale) {
+  return sameSpot(a, b) ? 0 : estimate(a, b) * (scale ?? 1);
+}
+
+// ORS se queda corto en los tramos lentos de ciudad y largo en los de autopista. Valores ajustados con 600 tramos
+// de TomTom del área de Barcelona y comprobados con otros 600 (enero de 2027, de 8:00 a 14:00).
+const LEG = { mean: -0.05, slope: -0.3, speed: -0.385, all: 0.004, bySpeed: 0.02, byPlace: 0.0042, reach: 13.5, noise: 0.0056 };
+const legSpeed = (s) => (s.road && s.min > 0 && s.km > 0 ? Math.max(-2, Math.min(1, Math.log(s.km / s.min) - LEG.speed)) : 0);
+const legMean = (s) => (s.road ? LEG.mean + LEG.slope * legSpeed(s) : 0);
+const near = (p, q) => Math.exp(-haversineKm(p, q) / LEG.reach);
+const legsAlike = (p, q) => LEG.all + LEG.bySpeed * legSpeed(p) * legSpeed(q)
+  + LEG.byPlace * (near(p.a, q.a) + near(p.b, q.b) + (near(p.a, q.b) + near(p.b, q.a)) / 2);
 
 /**
- * Minutos por kilómetro en línea recta según lo que el servicio acaba de decir: con eso se estiman los pares que no
- * se han pedido. Mediana, para que un par raro (un puente, una salida de ronda) no lo tuerza.
+ * Cociente esperado tráfico/previsión de un tramo sin medir, a partir de los medidos: pesan más los que salen o
+ * llegan cerca y los de velocidad parecida (regresión de procesos gaussianos).
+ * Tramos: { a, b, min, km, road }, con `road` si los minutos son de carretera; los medidos llevan además `ratio`.
  */
-export function calibrate(samples) {
-  const r = samples.filter((x) => x.km > 0.3 && x.min > 0).map((x) => x.min / x.km).sort((a, b) => a - b);
-  if (r.length < 3) return null;
-  return Math.min(8, Math.max(1.2, r[Math.floor(r.length / 2)]));
-}
-
-/** Estimación de un par sin consulta: la línea recta a los minutos/km de esa ruta, o la prudente de siempre. */
-export function guess(a, b, perKm) {
-  if (sameSpot(a, b)) return 0;
-  return perKm ? Math.max(1.5, haversineKm(a, b) * perKm) : estimate(a, b);
+export function trafficModel(measured) {
+  const legs = measured.filter((s) => s.ratio > 0).slice(-150);
+  const L = [], w = [];
+  legs.forEach((p, i) => {
+    // Un atasco aislado cuenta, pero no arrastra a toda la zona.
+    let y = Math.max(-0.7, Math.min(0.8, Math.log(p.ratio) - legMean(p)));
+    const row = L[i] = [];
+    for (let j = 0; j <= i; j++) {
+      let v = legsAlike(p, legs[j]) + (i === j ? LEG.noise : 0);
+      for (let k = 0; k < j; k++) v -= row[k] * L[j][k];
+      row.push(i === j ? Math.sqrt(v) : v / L[j][j]);
+    }
+    for (let k = 0; k < i; k++) y -= row[k] * w[k];
+    w.push(y / row[i]);
+  });
+  for (let i = legs.length - 1; i >= 0; i--) {
+    for (let k = i + 1; k < legs.length; k++) w[i] -= L[k][i] * w[k];
+    w[i] /= L[i][i];
+  }
+  return (s) => Math.exp(legs.reduce((sum, p, i) => sum + w[i] * legsAlike(p, s), legMean(s)));
 }
 
 /**
  * Tiempos sin tráfico de ORS para los pares pedidos. `cells` es la lista de pares [i, j] (índices de
- * `origins` y `destinations`); sin ella se piden todos.
+ * `origins` y `destinations`); se aprovecha todo el rectángulo de la respuesta.
  * Devuelve [{ i, j, min, km }] con los minutos de carretera vacía (sin el factor de la hora: así valen todo
  * el día y el factor se pone al usarlos).
  */
@@ -366,13 +700,18 @@ export async function orsMatrix(origins, destinations, { key, cells = null } = {
   const filtered = wanted.filter(([i, j]) => origins[i] && destinations[j] && !sameSpot(origins[i], destinations[j]));
   if (!filtered.length) return [];
   const os = [...new Set(filtered.map(([i]) => i))], ds = [...new Set(filtered.map(([, j]) => j))];
-  const chunks = splitOrs(os, ds, filtered);
   const out = [];
-  for (const [oi, dj, chunkCells] of chunks) {
-    const got = await orsChunk(oi.map((i) => origins[i]), dj.map((j) => destinations[j]), chunkCells.map(([i, j]) => [oi.indexOf(i), dj.indexOf(j)]), key);
-    for (const x of got) {
-      const i = oi[x.i], j = dj[x.j];
-      out.push({ i, j, min: x.min, km: x.km });
+  for (let col = 0; col < ds.length; col += ORS_MAX_CELLS) {
+    const cols = ds.slice(col, col + ORS_MAX_CELLS);
+    const height = Math.floor(ORS_MAX_CELLS / cols.length);
+    for (let row = 0; row < os.length; row += height) {
+      const rows = os.slice(row, row + height);
+      const data = await orsRequest(rows.map((i) => origins[i]), cols.map((j) => destinations[j]), key);
+      rows.forEach((i, r) => cols.forEach((j, c) => {
+        const seconds = data.durations?.[r]?.[c];
+        if (seconds == null) return;
+        out.push({ i, j, min: seconds / 60, km: data.distances?.[r]?.[c] ?? haversineKm(origins[i], destinations[j]) });
+      }));
     }
   }
   return out;
@@ -409,36 +748,67 @@ export function sameSpot(a, b) {
   return Math.abs(a.lat - b.lat) < 1e-5 && Math.abs(a.lon - b.lon) < 1e-5;
 }
 
-/**
- * Tiempos con tráfico de TomTom para una ruta ya ordenada: points = [salida, parada1, ..., (almacén)].
- * Una consulta por hasta 150 puntos. Devuelve los minutos de cada tramo, o null si no se pudo.
- * live: tráfico de ahora (al salir y en ruta); si no, el previsto para departAt.
- * Una clave mala o sin permiso lanza el error (hay que decírselo a alguien); lo demás devuelve null.
- */
-export async function trafficLegs(points, { key, departAt, live }) {
+let postPauses = true;
+
+// Pausas en segundos al final de cada tramo. Sin pausas se usa el GET de comprobación de clave.
+export async function trafficLegs(points, options) {
+  const legs = await trafficRoute(points, options);
+  return legs && legs.map((leg) => leg.min);
+}
+
+export async function trafficRoute(points, { key, departAt, live, pauses }) {
   if (!key || points.length < 2) return null;
   const step = TOMTOM_MAX_POINTS - 1;
-  const chunks = [];
-  for (let k = 0; k < points.length - 1; k += step) chunks.push(points.slice(k, k + step + 1));
-  const when = live || !(departAt instanceof Date && departAt.getTime() > Date.now() + 60000) ? 'now' : localIso(departAt);
+  let when = live || !(departAt instanceof Date && departAt.getTime() > Date.now() + 60000) ? 'now' : localIso(departAt);
+  const start = when === 'now' ? Date.now() : +departAt;
+  let elapsedMin = 0;
   const legs = [];
-  for (const pts of chunks) {
+  for (let k = 0; k < points.length - 1; k += step) {
+    const pts = points.slice(k, k + step + 1);
     const path = pts.map((p) => `${p.lat.toFixed(6)},${p.lon.toFixed(6)}`).join(':');
     const url = `https://api.tomtom.com/routing/1/calculateRoute/${path}/json?key=${encodeURIComponent(key)}&traffic=true&departAt=${encodeURIComponent(when)}&routeType=fastest&travelMode=car&routeRepresentation=summaryOnly`;
-    const res = await get(url, {}, 15000);
-    if (res.status === 401 || res.status === 403) throw new Error('La clave de TomTom no es válida o se ha gastado la cuota del mes');
-    if (!res.ok) return null;
-    const data = await res.json();
-    usageHook({ routes: 1 });
-    const ls = data?.routes?.[0]?.legs;
-    if (!Array.isArray(ls) || ls.length !== pts.length - 1) return null;
-    for (const l of ls) {
-      const seconds = l.summary?.travelTimeInSeconds;
-      if (seconds == null) return null;
-      legs.push(seconds / 60);
+    const request = async (post) => {
+      const stops = post && pts.slice(1).map((_, i) => i < pts.length - 2 && pauses[k + i]
+        ? { routeStop: { pauseTimeInSeconds: pauses[k + i] } } : {});
+      const res = await get(url, post ? { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ legs: stops }) } : {}, 15000);
+      if (!res.ok) return { status: res.status };
+      const data = await res.json();
+      const ls = data?.routes?.[0]?.legs;
+      if (ls?.length !== pts.length - 1) return {};
+      const minutes = ls.map((leg, i) => {
+        const sec = leg.summary?.travelTimeInSeconds;
+        if (!Number.isFinite(sec) || sec < 0) return NaN;
+        if (post && i < ls.length - 1) {
+          const pause = pauses[k + i] || 0;
+          const elapsed = (Date.parse(ls[i + 1].summary?.departureTime) - Date.parse(leg.summary.departureTime)) / 1000 - pause;
+          if (elapsed >= 0 && elapsed >= sec - pause - 2 && elapsed <= sec + 2) return elapsed / 60;
+        }
+        return sec / 60;
+      });
+      return minutes.every(Number.isFinite) ? { minutes, post } : {};
+    };
+    let result;
+    if (pauses && postPauses) {
+      try { result = await request(true); } catch { result = {}; }
+      if (!result.minutes && ![401, 403, 429].includes(result.status)) {
+        postPauses = false;
+        result = null;
+      }
     }
+    result ??= await request(false);
+    if ([401, 403].includes(result.status)) throw new Error('La clave de TomTom no es válida o se ha gastado la cuota del mes');
+    if (!result.minutes) return null;
+    usageHook({ routes: 1 });
+    result.minutes.forEach((min, i) => {
+      legs.push({ min, elapsedMin });
+      elapsedMin += min;
+      // Tras un GET los tramos del mismo bloque se midieron conduciendo de un tirón.
+      if (pauses && (result.post || i === result.minutes.length - 1)) elapsedMin += (pauses[k + i] || 0) / 60;
+    });
+    if (pauses && k + step < points.length - 1) when = localIso(new Date(start + elapsedMin * 60000));
   }
-  return legs.length === points.length - 1 ? legs : null;
+  return legs;
 }
 
 function localIso(d) {
